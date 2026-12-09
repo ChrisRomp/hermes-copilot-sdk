@@ -220,18 +220,22 @@ class Output:
         return '', None
 
     def answer(self, tool_message, *, has_tools, emit):
+        # An explicit terminal Fusion outcome wins on every route (Single
+        # reports failed and cancelled itself), before partial or deferred
+        # text can become a successful or empty stop. Only a staged commit
+        # also requires the outcome to be present.
+        done = self.completion or {}
+        outcome = str(done.get('outcome') or '').lower()
+        if outcome in CANCELLED:
+            raise CopilotError('Copilot SDK turn was aborted', 400, 'copilot_aborted', terminal=True)
+        if done and outcome != 'completed' and (outcome or self.mode == 'staged'):
+            raise map_error(event={'data': done})
         if self.mode == 'routing':
             if not has_tools and self.deferred:
                 self.deferred.clear()
                 return self.no_answer('unattributed routing output')
             return None, None
         if self.mode == 'staged':
-            done = self.completion or {}
-            outcome = str(done.get('outcome') or '').lower()
-            if outcome in CANCELLED:
-                raise CopilotError('Copilot SDK turn was aborted', 400, 'copilot_aborted', terminal=True)
-            if done and outcome != 'completed':
-                raise map_error(event={'data': done})
             if has_tools:
                 return None, None
             if self.phase_failure is not None and not done:

@@ -513,3 +513,83 @@ def test_direct_unphased_answer_with_reasoning_metadata_is_kept(route, attached)
     response, _, emitted = direct(answer, route=route)
     assert response.choices[0].message.content == 'ORDINARY ANSWER'
     assert emitted == [('content', 'ORDINARY ANSWER')]
+
+
+# A terminal fusion_completed outcome is reported on every Fusion route, not
+# only staged ones: Single reports failed or cancelled itself, and partial or
+# deferred text must not turn either into a successful (or empty) stop.
+def unstaged(route, *tail, names=()):
+    turn = Turn(names, awaiting_route=True)
+    emitted = []
+    turn.emit = lambda *parts: emitted.append(parts)
+    single = event('session.fusion_resolved', pattern='single', phasePlan=[], fusionId='f1')
+    text = [event('assistant.message_delta', deltaContent='partial'),
+            event('assistant.message', content='partial', messageId='m1')]
+    head = {'single': [single, *text], 'single-deferred': [*text, single],
+            'routing': [event('session.fusion_route_started'), *text]}[route]
+    for row in head + list(tail):
+        turn.observe(row)
+    return turn, emitted
+
+
+UNSTAGED = ['single', 'single-deferred', 'routing']
+
+
+@pytest.mark.parametrize('route', UNSTAGED)
+@pytest.mark.parametrize('outcome', ['cancelled', 'aborted'])
+def test_unstaged_cancelled_fusion_completed_is_aborted(route, outcome):
+    turn, _ = unstaged(route, completed(outcome))
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    assert exc.value.code == 'copilot_aborted' and exc.value.terminal
+
+
+@pytest.mark.parametrize('route', UNSTAGED)
+@pytest.mark.parametrize('extra, status, code', [
+    pytest.param({'errorMessage': '429 Too Many Requests'}, 429, 'rate_limit_exceeded', id='rate-limit'),
+    pytest.param({'failureReason': 'quota'}, 402, 'insufficient_quota', id='quota-reason'),
+    pytest.param({'errorMessage': 'Model is not enabled by your organization policy'}, 403,
+                 'copilot_account_policy', id='policy'),
+])
+def test_unstaged_failed_fusion_completed_is_classified(route, extra, status, code):
+    turn, _ = unstaged(route, completed('failed', **extra))
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    assert (exc.value.status_code, exc.value.code, exc.value.terminal) == (status, code, True)
+
+
+@pytest.mark.parametrize('route', UNSTAGED)
+def test_unstaged_failure_is_not_an_empty_response(route):
+    turn, _ = unstaged(route, completed('failed', errorMessage='500 internal error'))
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    assert exc.value.code not in {'empty_response', 'copilot_fusion_missing_commit'}
+
+
+def test_routing_failure_without_output_is_classified():
+    turn = Turn(awaiting_route=True)
+    turn.observe(event('session.fusion_route_started'))
+    turn.observe(completed('failed', errorMessage='429 rate limited'))
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    assert exc.value.code == 'rate_limit_exceeded'
+
+
+@pytest.mark.parametrize('route', ['single', 'single-deferred'])
+def test_single_completed_outcome_still_answers(route):
+    turn, emitted = unstaged(route, completed())
+    response, batch = turn.finish('fusion', idle=True)
+    assert not batch and response.choices[0].message.content == 'partial'
+    assert emitted == [('content', 'partial')]
+
+
+@pytest.mark.parametrize('route', UNSTAGED)
+def test_unstaged_tool_requests_are_still_handed_back(route):
+    request = {'toolCallId': 'call-1', 'name': 'read_file', 'arguments': {'path': 'a.txt'}}
+    turn, _ = unstaged(route,
+                       event('assistant.message', content='', messageId='t1', toolRequests=[request]),
+                       event('external_tool.requested', requestId='r1', toolCallId='call-1',
+                             toolName='read_file', arguments={'path': 'a.txt'}, hasHandler=False),
+                       names={'read_file'})
+    response, batch = turn.finish('fusion', idle=False)
+    assert [r.name for r in batch] == ['read_file'] and response.choices[0].finish_reason == 'tool_calls'
