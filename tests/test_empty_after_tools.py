@@ -395,3 +395,53 @@ def test_a_conflicting_redeclaration_never_enters_the_settled_identities():
     with pytest.raises(CopilotError, match="declared one tool call ID as different calls"):
         turn.finish("m", idle=True)
 
+
+# Fusion routing mode (the route never resolves): after a hand-back, the
+# round's no-answer ending keeps its ledger however the runtime goes idle,
+# so Hermes's nudged retry passes the grant and result checks.
+ROUTING_ENDINGS = {"bare-idle": [event("session.idle")], "empty-message": IDLE_EMPTY,
+                   "unattributed": [event("assistant.message", content="unattributed"), event("session.idle")]}
+
+
+async def _routing_stop(ending, *after, cred=CRED):
+    reg, wire = make_registry(_single_pause(route=False), ending, *after)
+    config = replace(FUSION, fingerprint=cred.fingerprint)
+    paused = await run(reg, config=config, cred=cred, tools=("fixture_lookup",), ticket=_Ticket("fusion", None, False))
+    assistant, *replies = results(paused, content="executed")
+    stop = await run(reg, [USER, assistant, *replies], config=config, cred=cred, tools=("fixture_lookup",),
+                     ticket=_Ticket("fusion", None, False))
+    return reg, wire, stop, assistant, replies
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ROUTING_ENDINGS.values(), ids=ROUTING_ENDINGS.keys())
+async def test_a_routing_no_answer_after_tools_keeps_its_ledger(ending):
+    reg, wire, stop, assistant, replies = await _routing_stop(ending, cred=GRANTLESS)
+    choice = stop.choices[0]
+    assert choice.finish_reason == "stop" and choice.message.content == "" and not choice.message.tool_calls
+    assert reg.sessions["sid"].turn.no_answer and "sid" in reg._ledgers
+    # The nudged retry is checked against the kept round: no recorded grant.
+    with pytest.raises(CopilotError, match="no recorded grant"):
+        await run(reg, [USER, assistant, *_nudged(replies)], config=replace(FUSION, fingerprint=GRANTLESS.fingerprint),
+                  cred=GRANTLESS, tools=("fixture_lookup",), ticket=_Ticket("fusion", None, False))
+    assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_routing_bare_idle_nudged_retry_with_a_changed_call_fails_closed():
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")])
+    call = assistant["tool_calls"][0]
+    changed = dict(assistant, tool_calls=[dict(call, function=dict(call["function"], arguments="{}"))])
+    with pytest.raises(CopilotError, match="do not match a live SDK pause"):
+        await run(reg, [USER, changed, *_nudged(replies)], config=FUSION, tools=("fixture_lookup",),
+                  ticket=_Ticket("fusion", None, False))
+    assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_routing_first_round_that_goes_straight_to_idle_stays_a_retryable_503():
+    reg, _ = make_registry([event("session.idle")])
+    with pytest.raises(CopilotError) as caught:
+        await run(reg, config=FUSION, ticket=_Ticket("fusion", None, False))
+    assert caught.value.status_code == 503 and caught.value.body["code"] == "empty_response"
+    assert "sid" not in reg._ledgers

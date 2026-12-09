@@ -187,7 +187,12 @@ class Turn:
         content, reasoning = self.output.answer(tool_text, has_tools=bool(batch), emit=self.emit)
         # The documented Fusion no-answer ending: an empty stop message, the
         # only one whose round the registry keeps for a retry (_settled_round).
-        self.no_answer = not batch and content == '' and self.output.mode in {'staged', 'routing'}
+        # A routing turn past a tool round ends this way even when it goes
+        # straight to idle with no message at all (no content to discard).
+        self.no_answer = not batch and self.output.mode in {'staged', 'routing'} and (
+            content == '' or content is None and bool(self.ledger or self.after_tools))
+        if self.no_answer and content is None:
+            content, reasoning = self.output.no_answer('routing went idle after tools with no output')
         if not batch and not content:
             if not (self.no_answer or self.ledger or self.after_tools):
                 raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
