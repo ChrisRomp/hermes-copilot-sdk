@@ -69,11 +69,13 @@ def _decode_data_url(url):
     fields = header.split(";")
     if not sep or "base64" not in (f.strip().lower() for f in fields[1:]):
         raise image_corrupt("only base64 image data URLs are supported")
-    # Check the size before decoding so an oversized frame is never built.
+    # Drop line wrapping first so the pre-check counts only base64 characters,
+    # then check the size before decoding so an oversized frame is never built.
+    data = "".join(data.split())
     if len(data) // 4 * 3 > MAX_IMAGE_BYTES + 3:
         raise image_too_large(f"Image too large for Copilot SDK: over {MAX_IMAGE_BYTES // (1024 * 1024)} MiB")
     try:
-        raw = base64.b64decode("".join(data.split()), validate=True)
+        raw = base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
         raise image_corrupt("invalid base64 data") from None
     if not raw:

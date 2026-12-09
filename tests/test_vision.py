@@ -158,6 +158,39 @@ def test_oversized_images_trigger_hermes_shrink(monkeypatch, limit):
     assert verdict.reason == FailoverReason.image_too_large
 
 
+def _wrapped_part(raw):
+    """A MIME-style data URL: base64 wrapped in 76-character CRLF lines."""
+    text = base64.b64encode(raw).decode()
+    wrapped = "\r\n".join(text[i:i + 76] for i in range(0, len(text), 76))
+    return {"type": "image_url", "image_url": {"url": "data:image/png;base64," + wrapped}}
+
+
+@pytest.mark.parametrize("role", ["user", "tool"])
+def test_wrapped_base64_size_check_counts_only_base64(monkeypatch, role):
+    # Line breaks are not image bytes: a wrapped image at the cap is accepted
+    # instead of being sent through a pointless shrink-and-retry.
+    raw = BLUE + b"\x00" * 3000
+    row = ({"role": "tool", "tool_call_id": "c1", "content": [_wrapped_part(raw)]} if role == "tool"
+           else user_with(_wrapped_part(raw)))
+    monkeypatch.setattr(reconcile, "MAX_IMAGE_BYTES", len(raw))
+    media = {}
+    assert canonical(row, media)["images"] == ((digest(raw), "image/png", len(raw)),)
+    assert media == {digest(raw): ("image/png", raw)}
+
+
+def test_wrapped_oversized_image_is_rejected_before_decoding(monkeypatch):
+    raw = BLUE + b"\x00" * 3000
+    monkeypatch.setattr(reconcile, "MAX_IMAGE_BYTES", len(raw) // 2)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("an oversized frame was decoded")
+
+    monkeypatch.setattr(reconcile, "base64", SimpleNamespace(b64decode=never, b64encode=base64.b64encode))
+    with pytest.raises(CopilotError) as error:
+        canonical(user_with(_wrapped_part(raw)), {})
+    assert error.value.code == "image_too_large"
+
+
 def test_request_media_table_is_shared_across_rows():
     options = dict(model="fixed", messages=[
         {"role": "system", "content": "s"}, user_with(image_part(BLUE)),

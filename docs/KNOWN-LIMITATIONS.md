@@ -24,7 +24,7 @@ Pickers receive model **IDs** only; v0.23.2 has no per-model label field for pro
 
 ## Fusion status rows
 
-Hermes has no request-scoped provider status hook. The classic CLI prints Fusion status rows (`Fusion used <model>`, staged phase rows with elapsed time) inline. Desktop, Ink and messaging use existing out-of-band notices where supported, so you may not see one row per phase there. Status rows are never part of the answer, reasoning or model-visible history. Proposal: [hermes-agent#165775](https://github.com/NousResearch/hermes-agent/issues/165775).
+Hermes has no request-scoped provider status hook. The classic CLI prints Fusion status rows (`Fusion used <model>`, staged phase rows with elapsed time) inline. Desktop, Ink and messaging use existing out-of-band notices where supported, so you may not see one row per phase there. Status rows are never part of the answer, reasoning or model-visible history. A tool round that rebuilds its SDK session as a continuation runs over imported history and gets no new Fusion route event, so that round may show no `Fusion used` or phase rows; the answer is unaffected. Proposal: [hermes-agent#165775](https://github.com/NousResearch/hermes-agent/issues/165775).
 
 ## Fusion Cascade: repeated actions and missing read results
 
