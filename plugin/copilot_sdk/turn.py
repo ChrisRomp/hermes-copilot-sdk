@@ -135,7 +135,7 @@ class Turn:
         batch = self.batch()
         if self.live and (not batch or idle):
             raise handback_failed("SDK did not resolve its live tool batch")
-        tool_text = (self.declarations[batch[0].call_id].get("content") or None) if batch else None
+        tool_text = (Output.answer_text(self.declarations[batch[0].call_id]) or None) if batch else None
         content, reasoning = self.output.answer(tool_text, has_tools=bool(batch), emit=self.emit)
         if not batch and content == '' and self.output.mode in {'staged', 'routing'}:
             pass  # documented Fusion no-answer ending: an empty stop message

@@ -444,3 +444,72 @@ def test_fusion_failure_text_is_classified_terminal(tail, status, code):
     assert (error.status_code, error.code, error.terminal) == (status, code, True) and not emitted
     hint = classify(error, status_code=error.status_code)
     assert hint['retryable'] is False and hint['should_rotate_credential'] is False
+
+
+# The same standalone reasoning chunk reaches the direct (non-staged) answer
+# path in fixed-model and Fusion Single turns, before or after the route
+# resolves. It is never the answer there either.
+def plain(row):
+    row['data'].pop('fusion', None)
+    return row
+
+
+def direct(*replay, route=None, deltas=()):
+    # route None: a fixed model. 'single-before'/'single-after': the replay
+    # arrives while the route is open (deferred) or after Single resolves.
+    turn = Turn({'terminal'}, awaiting_route=route is not None)
+    emitted = []
+    turn.emit = lambda *parts: emitted.append(parts)
+    resolved = [event('session.fusion_resolved', pattern='single', phasePlan=[], fusionId='turn')]
+    body = [*deltas, *(plain(row) for row in replay)]
+    stream = (body + resolved if route == 'single-before' else resolved + body if route else body)
+    for row in stream:
+        turn.observe(row)
+    response, batch = turn.finish('fixed', idle=True)
+    return response, batch, emitted
+
+
+ROUTES = [pytest.param(None, id='fixed'), pytest.param('single-after', id='single'),
+          pytest.param('single-before', id='single-deferred')]
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('replay', [
+    pytest.param([chunk('m1', 'FINAL ANSWER', call='a1', idx=0, cnt=2), raw_tail('m2', 'a1', 1, 2)],
+                 id='reasoning-tail'),
+    pytest.param([raw_tail('m0', 'a1', 0, 2), chunk('m1', 'FINAL ANSWER', call='a1', idx=1, cnt=2)],
+                 id='reasoning-before'),
+    pytest.param([chunk('m1', 'FINAL ANSWER', phase='final_answer', call='a1', idx=0, cnt=3),
+                  raw_tail('m2', 'a1', 1, 3, 'part one', 'part two'), raw_tail('m3', 'a1', 2, 3)],
+                 id='several-tails'),
+])
+def test_direct_reasoning_chunk_never_replaces_the_answer(route, replay):
+    response, _, emitted = direct(*replay, route=route)
+    assert response.choices[0].message.content == 'FINAL ANSWER'
+    assert emitted == [('content', 'FINAL ANSWER')] and RAW not in str(emitted)
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_direct_reasoning_chunk_alone_is_never_the_answer(route):
+    with pytest.raises(CopilotError) as exc:
+        direct(raw_tail('m1', 'a1', 0, 1), route=route)
+    assert exc.value.code == 'empty_response'
+
+
+@pytest.mark.parametrize('route', ROUTES)
+def test_direct_streamed_answer_survives_a_reasoning_tail(route):
+    response, _, emitted = direct(chunk('m1', 'FINAL ANSWER', call='a1', idx=0, cnt=2), raw_tail('m2', 'a1', 1, 2),
+                                  route=route, deltas=[event('assistant.message_delta', deltaContent='FINAL ANSWER')])
+    assert response.choices[0].message.content == 'FINAL ANSWER'
+    assert emitted == [('content', 'FINAL ANSWER')]
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('attached', [(), (RAW,)], ids=['no-reasoning', 'attached-reasoning'])
+def test_direct_unphased_answer_with_reasoning_metadata_is_kept(route, attached):
+    answer = chunk('m1', 'ORDINARY ANSWER', call='a1', idx=0, cnt=1)
+    if attached:
+        responses_reasoning(answer, *attached)
+    response, _, emitted = direct(answer, route=route)
+    assert response.choices[0].message.content == 'ORDINARY ANSWER'
+    assert emitted == [('content', 'ORDINARY ANSWER')]

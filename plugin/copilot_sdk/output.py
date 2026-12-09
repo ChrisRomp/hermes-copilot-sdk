@@ -112,8 +112,8 @@ class Output:
             elif fusion.get('conversationScope', self.scope) not in {None, 'root'}:
                 return
             elif kind == 'assistant.message':
-                if not data.get('toolRequests') and data.get('content'):
-                    self.messages[data.get('messageId') or event.get('id')] = data['content']
+                if not data.get('toolRequests') and (text := self.answer_text(data)):
+                    self.messages[data.get('messageId') or event.get('id')] = text
             elif isinstance(delta := data.get('deltaContent'), str) and delta:
                 if kind == 'assistant.reasoning_delta':
                     self.reasoning.append(delta)
@@ -130,7 +130,7 @@ class Output:
         row = {'commit': fusion['commitId'], 'fusion': fusion.get('fusionId'), 'content': content,
                'tools': bool(data.get('toolRequests')), 'phase': data.get('phase') or None,
                'call': data.get('apiCallId') or None, 'index': data.get('chunkIndex'),
-               'count': data.get('chunkCount'), 'reasoning': self.standalone_reasoning(data, content)}
+               'count': data.get('chunkCount'), 'text': self.answer_text(data)}
         message_id = data.get('messageId') or event.get('id')
         if message_id is not None:
             key = (fusion['commitId'], message_id)
@@ -155,6 +155,14 @@ class Output:
                  '-' if commit is None else sum(r['commit'] == commit and r['fusion'] == fusion_id for r in rows))
         return CopilotError('Copilot Fusion completed without an unambiguous committed root answer',
                             422, 'copilot_fusion_missing_commit', terminal=True)
+
+    @classmethod
+    def answer_text(cls, data):
+        # The one way an assistant.message's content becomes answer text, on
+        # every path (direct, staged, a deferred route's replay, tool text):
+        # a standalone reasoning chunk contributes none.
+        content = data.get('content') if isinstance(data.get('content'), str) else ''
+        return '' if cls.standalone_reasoning(data, content) else content
 
     @staticmethod
     def standalone_reasoning(data, content):
@@ -183,7 +191,7 @@ class Output:
         # unphased chunks after its final_answer in the same call; that final
         # answer still stands, and raw reasoning text is never answer text.
         def text(row):
-            return '' if row['reasoning'] else row['content']
+            return row['text']
 
         last = rows[-1]
         if last['tools']:
@@ -198,7 +206,7 @@ class Output:
                 break
             if row['phase']:
                 if row['phase'] == 'final_answer' and not any(text(c).strip() for c in chunks):
-                    return row['content']
+                    return text(row)
                 break
             chunks.insert(0, row)
         return ''.join(text(row) for row in chunks)
