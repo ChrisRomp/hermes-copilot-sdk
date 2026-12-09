@@ -515,6 +515,96 @@ def test_direct_unphased_answer_with_reasoning_metadata_is_kept(route, attached)
     assert emitted == [('content', 'ORDINARY ANSWER')]
 
 
+# An unphased reply split into chunks of one API call is the whole reply on
+# the direct path too, assembled by the staged path's rule, not its last chunk.
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('replay', [
+    pytest.param(lambda: [chunk('m1', 'FINAL ', call='a1', idx=0, cnt=2),
+                          chunk('m2', 'ANSWER', call='a1', idx=1, cnt=2)], id='two-chunks'),
+    pytest.param(lambda: [chunk('m1', 'FINAL ', call='a1', idx=0, cnt=3),
+                          chunk('m2', 'ANSWER', call='a1', idx=1, cnt=3), raw_tail('m3', 'a1', 2, 3)],
+                 id='contentful-reasoning-tail'),
+    pytest.param(lambda: [chunk('m1', 'FINAL ', call='a1', idx=0, cnt=3),
+                          chunk('m2', 'ANSWER', call='a1', idx=1, cnt=3), reasoning_tail('m3', 'a1', 2, 3)],
+                 id='empty-reasoning-tail'),
+    pytest.param(lambda: [chunk('m0', 'Unfinished earlier reply', call='cut', idx=0, cnt=3),
+                          chunk('m1', 'FINAL ', call='a1', idx=0, cnt=3), chunk('m2', '', call='a1', idx=1, cnt=3),
+                          chunk('m3', 'ANSWER', call='a1', idx=2, cnt=3)], id='only-its-own-contiguous-chunks'),
+])
+def test_direct_joins_the_same_call_chunks_of_its_answer(route, replay):
+    response, _, emitted = direct(*replay(), route=route)
+    assert response.choices[0].message.content == 'FINAL ANSWER'
+    assert emitted == [('content', 'FINAL ANSWER')] and RAW not in str(emitted)
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('tail', [(), ('raw',)], ids=['no-tail', 'reasoning-tail'])
+def test_direct_streamed_chunked_answer_is_not_emitted_twice(route, tail):
+    replay = [chunk('m1', 'FINAL ', call='a1', idx=0, cnt=3), chunk('m2', 'ANSWER', call='a1', idx=1, cnt=3)]
+    replay += [raw_tail('m3', 'a1', 2, 3)] if tail else []
+    deltas = [event('assistant.message_delta', deltaContent=text) for text in ('FINAL ', 'ANSWER')]
+    response, _, emitted = direct(*replay, route=route, deltas=deltas)
+    assert response.choices[0].message.content == 'FINAL ANSWER'
+    assert emitted == [('content', 'FINAL '), ('content', 'ANSWER')]
+
+
+# The direct, deferred (replayed once the route resolves) and staged paths
+# select a reply's answer with one routine: the same root messages yield the
+# same answer on every route, or none on every route.
+CORPUS = {
+    'phased-final': lambda: [chunk('m1', 'Checking.', phase='commentary', call='a1', idx=0, cnt=2),
+                             chunk('m2', tools=['t1'], call='a1', idx=1, cnt=2),
+                             chunk('m3', 'FINAL ANSWER', phase='final_answer', call='a2', idx=0, cnt=1)],
+    'unphased-split': lambda: [chunk('m1', 'FINAL ', call='a2', idx=0, cnt=2),
+                               chunk('m2', 'ANSWER', call='a2', idx=1, cnt=2)],
+    'contiguous-only': lambda: [chunk('m1', 'Unfinished', call='cut', idx=0, cnt=3),
+                                chunk('m2', 'First. ', call='end', idx=0, cnt=3),
+                                chunk('m3', '', call='end', idx=1, cnt=3), chunk('m4', 'Last.', call='end', idx=2, cnt=3)],
+    'final-then-empty-tail': lambda: [chunk('m1', 'FINAL ANSWER', phase='final_answer', call='a1', idx=0, cnt=2),
+                                      reasoning_tail('m2', 'a1', 1, 2)],
+    'final-then-raw-tails': lambda: [chunk('m1', 'FINAL ANSWER', phase='final_answer', call='a1', idx=0, cnt=3),
+                                     raw_tail('m2', 'a1', 1, 3, 'part one', 'part two'), raw_tail('m3', 'a1', 2, 3)],
+    'unphased-raw-tail': lambda: [chunk('m1', 'FINAL ANSWER', call='a1', idx=0, cnt=2), raw_tail('m2', 'a1', 1, 2)],
+    'newer-unphased': lambda: [chunk('m1', 'Older.', phase='final_answer', call='a1', idx=0, cnt=2),
+                               responses_reasoning(chunk('m2', 'NEWER', call='a1', idx=1, cnt=2), RAW)],
+    'commentary-only': lambda: [chunk('m1', 'Checking.', phase='commentary', call='a1', idx=0, cnt=2),
+                                raw_tail('m2', 'a1', 1, 2)],
+    'tail-of-other-call': lambda: [chunk('m1', 'Earlier.', phase='final_answer', call='a1', idx=0, cnt=1),
+                                   raw_tail('m2', 'a2', 0, 1)],
+    'tool-bearing-last': lambda: [chunk('m1', 'Earlier.', phase='final_answer', call='a1', idx=0, cnt=2),
+                                  chunk('m2', tools=['t1'], call='a1', idx=1, cnt=2)],
+}
+
+
+def direct_answer(replay, route):
+    try:
+        response, batch, emitted = direct(*replay, route=route)
+    except CopilotError as exc:
+        # The direct path's no-answer ending is empty_response, staged's an empty stop.
+        assert exc.code == 'empty_response'
+        return '', []
+    assert not batch
+    return response.choices[0].message.content, emitted
+
+
+@pytest.mark.parametrize('route', ROUTES)
+@pytest.mark.parametrize('name', CORPUS)
+def test_direct_and_staged_paths_select_the_same_answer(name, route):
+    staged_content, staged_emitted = continuation(*CORPUS[name]())
+    assert direct_answer(CORPUS[name](), route) == (staged_content, staged_emitted)
+
+
+def test_every_answer_path_selects_through_one_routine(monkeypatch):
+    from copilot_sdk.output import Output
+    calls = []
+    select = Output.selected
+    monkeypatch.setattr(Output, 'selected', staticmethod(lambda rows: calls.append(len(rows)) or select(rows)))
+    continuation(*CORPUS['unphased-split']())
+    for route in ROUTES:
+        direct(*CORPUS['unphased-split'](), route=route.values[0])
+    assert calls == [2, 2, 2, 2]
+
+
 # A terminal fusion_completed outcome is reported on every Fusion route, not
 # only staged ones: Single reports failed or cancelled itself, and partial or
 # deferred text must not turn either into a successful (or empty) stop.

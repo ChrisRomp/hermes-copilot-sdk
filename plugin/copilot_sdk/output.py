@@ -112,8 +112,11 @@ class Output:
             elif fusion.get('conversationScope', self.scope) not in {None, 'root'}:
                 return
             elif kind == 'assistant.message':
-                if not data.get('toolRequests') and (text := self.answer_text(data)):
-                    self.messages[data.get('messageId') or event.get('id')] = text
+                # Every root message, tool-bearing and empty ones included, so
+                # selection sees the same chunk sequence a staged commit would.
+                # A rewritten message keeps its place with its latest content.
+                key = data.get('messageId') or event.get('id')
+                self.messages[object() if key is None else key] = self.chunk(data)
             elif isinstance(delta := data.get('deltaContent'), str) and delta:
                 if kind == 'assistant.reasoning_delta':
                     self.reasoning.append(delta)
@@ -127,10 +130,7 @@ class Output:
         # assistant.message per response chunk, tool-bearing chunks included.
         # Recorded, never dispatched: Hermes already ran the phase's tools.
         content = data.get('content') if isinstance(data.get('content'), str) else ''
-        row = {'commit': fusion['commitId'], 'fusion': fusion.get('fusionId'), 'content': content,
-               'tools': bool(data.get('toolRequests')), 'phase': data.get('phase') or None,
-               'call': data.get('apiCallId') or None, 'index': data.get('chunkIndex'),
-               'count': data.get('chunkCount'), 'text': self.answer_text(data)}
+        row = self.chunk(data, commit=fusion['commitId'], fusion=fusion.get('fusionId'), content=content)
         message_id = data.get('messageId') or event.get('id')
         if message_id is not None:
             key = (fusion['commitId'], message_id)
@@ -155,6 +155,14 @@ class Output:
                  '-' if commit is None else sum(r['commit'] == commit and r['fusion'] == fusion_id for r in rows))
         return CopilotError('Copilot Fusion completed without an unambiguous committed root answer',
                             422, 'copilot_fusion_missing_commit', terminal=True)
+
+    @classmethod
+    def chunk(cls, data, **extra):
+        # One root assistant.message as answer selection sees it, on every
+        # path: its chunk position in its API call and its answer text.
+        return {**extra, 'tools': bool(data.get('toolRequests')), 'phase': data.get('phase') or None,
+                'call': data.get('apiCallId') or None, 'index': data.get('chunkIndex'),
+                'count': data.get('chunkCount'), 'text': cls.answer_text(data)}
 
     @classmethod
     def answer_text(cls, data):
@@ -184,7 +192,9 @@ class Output:
 
     @staticmethod
     def selected(rows):
-        # The last committed root message is the answer. A tool-bearing one
+        # The one answer selection for every path (direct, a deferred route's
+        # replay, staged commit), over the round's or commit's root messages.
+        # The last root message is the answer. A tool-bearing one
         # leaves no text; a phased one is its own content; an unphased one
         # joins the contiguous chunks of its API call that end at it. A
         # Responses reply can end in standalone reasoning, projected as
@@ -254,7 +264,8 @@ class Output:
                 return self.no_answer('last committed message has no text')
             emit('content', answer)
             return answer, None
-        content = tool_message if has_tools else next(reversed(self.messages.values()), None)
+        rows = list(self.messages.values())
+        content = tool_message if has_tools else self.selected(rows) if rows else None
         if content and content.startswith(self.text):
             if suffix := content[len(self.text):]:
                 emit('content', suffix)
