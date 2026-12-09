@@ -195,13 +195,19 @@ def tool_reply(content, binary=None):
     return reply
 
 
+# The text Hermes v0.23.2's send path puts in place of each retired tool image
+# (agent/context_compressor.py, evict_stale_outbound_tool_images).
+EVICTED_IMAGE = "[screenshot removed to save context]"
+
+
 def retired(known, row):
     """True when ``row`` is ``known`` after Hermes's send path retired its tool images.
 
     Hermes evicts older tool-result images from each request copy (persisted
-    history keeps them), replacing every image part with one text line. The
+    history keeps them), replacing every image part with ``EVICTED_IMAGE``. The
     SDK session already holds those images, so this isn't a history change.
-    Only trailing image parts, the layout of every Hermes image tool, qualify.
+    Only trailing image parts, the layout of every Hermes image tool, qualify;
+    any other replacement text is a new result.
     """
     if (row.get("role") != "tool" or known.get("role") != "tool" or row.get("images") or not known.get("images")
             or row.get("tool_call_id") != known.get("tool_call_id")):
@@ -214,7 +220,7 @@ def retired(known, row):
         if lines[0]:
             return False
         lines = lines[1:]
-    return len(lines) == len(known["images"]) and all(lines)
+    return len(lines) == len(known["images"]) and all(line == EVICTED_IMAGE for line in lines)
 
 
 def same_history(known, incoming):

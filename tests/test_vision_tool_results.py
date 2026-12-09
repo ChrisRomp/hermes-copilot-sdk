@@ -135,6 +135,29 @@ def test_send_path_retirement_matches_the_known_row():
     assert not retired(known, {**row, "tool_call_id": "c2"})
 
 
+@pytest.mark.parametrize("known_parts, content", [
+    pytest.param((), '{"error":"screenshot failed"}', id="image-only-error"),
+    pytest.param((), "[screenshot removed]", id="image-only-other-placeholder"),
+    pytest.param(("shot",), 'shot\n{"error":"screenshot failed"}', id="text-then-error"),
+])
+def test_only_hermes_s_placeholder_counts_as_retirement(known_parts, content):
+    # Any other replacement text is a new tool result that must reach the session.
+    known = canonical(tool_with(*map(text_part, known_parts), image_part(BLUE)), {})
+    assert not retired(known, {"role": "tool", "tool_call_id": "c1", "content": content})
+
+
+def test_image_only_result_replaced_by_an_error_rebuilds():
+    media = {}
+    rows = [canonical(r, media) for r in (USER, CALL, tool_with(image_part(BLUE)),
+                                          {"role": "assistant", "content": "Blue."})]
+    state = Live(FIXED, None, known=rows)
+    later = [*rows[:2], {"role": "tool", "tool_call_id": "c1", "content": '{"error":"screenshot failed"}'},
+             rows[3], {"role": "user", "content": "Next?"}]
+    assert reconcile(state, FIXED, later).reason == "history_changed"
+    later[2] = canonical(_strip_images_from_tool_msg(tool_with(image_part(BLUE))), {})
+    assert reconcile(state, FIXED, later).action is Action.APPEND_USER
+
+
 def test_retired_tool_images_do_not_rebuild_the_session():
     media = {}
     rows = [canonical(r, media) for r in (USER, CALL, tool_with(text_part("shot"), image_part(BLUE)),
