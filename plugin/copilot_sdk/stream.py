@@ -52,11 +52,14 @@ class Stream:
                                                            finish_reason=finish_reason)], usage=usage)
 
     def __next__(self):
-        if self.closed.is_set() or self.ticket.cancelled.is_set():
+        if self.ticket.cancelled.is_set():
+            raise StopIteration
+        if self.tail is not None:
+            # The response is settled (_finish); only its terminal chunks remain.
+            return next(self.tail)
+        if self.closed.is_set():
             raise StopIteration
         try:
-            if self.tail is not None:
-                return next(self.tail)
             while True:
                 # The ticket's window moves with runtime progress (docs/DESIGN.md#progress-and-timeouts).
                 remaining = self.ticket.remaining()
@@ -85,18 +88,30 @@ class Stream:
             raise self.client._failed(self.ticket, exc) from None
 
     def _finish(self, response):
+        """Settle the ticket, then return the terminal chunks.
+
+        Settling first records a tool pause before the consumer can see the
+        response: a consumer that stops at the ``tool_calls`` or
+        ``finish_reason`` chunk and then closes the stream must keep the pause
+        (close() is a no-op once ``closed`` is set), or the hand-back would
+        rebuild instead of answering the live request.
+        """
+        self.client._settle(self.ticket, response)
+        self.closed.set()
         choice = response.choices[0]
+        chunks = []
         if choice.message.tool_calls:
             calls = [NS(index=i, id=call.id, type='function', function=call.function)
                      for i, call in enumerate(choice.message.tool_calls)]
-            yield self._chunk(delta={'role': 'assistant', 'tool_calls': calls})
-        yield self._chunk(finish_reason=choice.finish_reason)
-        self.client._settle(self.ticket, response)
-        self.closed.set()  # Normal cleanup must preserve a paused tool batch.
-        yield self._chunk(usage=response.usage)
+            chunks.append(self._chunk(delta={'role': 'assistant', 'tool_calls': calls}))
+        chunks.append(self._chunk(finish_reason=choice.finish_reason))
+        chunks.append(self._chunk(usage=response.usage))
+        return iter(chunks)
 
     def close(self):
+        self.tail = None  # the consumer is done: drop any undelivered terminal chunks
         if not self.closed.is_set():
+            # Closed before the response was known: a real interrupt.
             self.closed.set()
             self.client._cancel_ticket(self.ticket, active_only=True)
             self.client._settle(self.ticket)

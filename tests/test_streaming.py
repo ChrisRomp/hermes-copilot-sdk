@@ -283,3 +283,65 @@ def test_hermes_interrupt_aborts_stream_and_rebuilds(fake, monkeypatch):
         assert ('abort', creates[0]) in wire.calls
     finally:
         agent.close()
+
+
+def test_close_after_finish_chunk_preserves_pause(fake, monkeypatch):
+    """A consumer may stop at the finish_reason chunk and close: the response is known, so keep the pause."""
+    args = {'slot': 4}
+    declarations = [dict(toolCallId='sdk-call', name='probe', arguments=args)]
+    registry, wire = make_registry([
+        event('assistant.message', toolRequests=declarations),
+        event('external_tool.requested', requestId='sdk-request', toolCallId='sdk-call', toolName='probe',
+              arguments=args, hasHandler=False),
+    ], [delta('done'), message('done'), event('session.idle')])
+    for method in ('open_session', 'advance', 'drop_session', 'save_session', 'attached_sessions', 'prune'):
+        monkeypatch.setattr(fake, method, getattr(registry.adapter, method), raising=False)
+    client = profile.create_client(api_key='one')
+    options = kwargs()
+    options.update(tools=[{'type': 'function', 'function': schema('probe')}],
+                   extra_body={'_copilot_sdk': {'session_id': 'stream-close-at-finish'}})
+    stream = client.chat.completions.create(**options, stream=True)
+    calls = None
+    for chunk in stream:
+        choice, = chunk.choices
+        calls = choice.delta.tool_calls if getattr(choice.delta, 'tool_calls', None) else calls
+        if choice.finish_reason:
+            assert choice.finish_reason == 'tool_calls'
+            break
+    stream.close()  # e.g. a consumer that breaks on finish_reason, or a generator close
+    assert client._paused is stream.ticket and not stream.ticket.cancelled.is_set()
+    call, = calls
+    assistant = {'role': 'assistant', 'tool_calls': [{'id': call.id, 'type': 'function', 'function': {
+        'name': call.function.name, 'arguments': call.function.arguments}}]}
+    options['messages'] = [*options['messages'], assistant, {'role': 'tool', 'tool_call_id': call.id, 'content': 'ok'}]
+    final = client.chat.completions.create(**options, stream=True)
+    assert ''.join(getattr(c.choices[0].delta, 'content', None) or '' for c in final if c.choices) == 'done'
+    # The live pause took the results: no abort, no second session.
+    assert [r['requestId'] for r in wire.replies] == ['sdk-request']
+    assert not any(method == 'abort' for method, _ in wire.calls)
+    assert len([1 for method, _ in wire.calls if method == 'create']) == 1
+
+
+def test_close_after_tool_calls_chunk_preserves_pause(fake, monkeypatch):
+    """Stopping right after the tool_calls chunk is also after the response is known."""
+    args = {'slot': 5}
+    declarations = [dict(toolCallId='sdk-call', name='probe', arguments=args)]
+    registry, wire = make_registry([
+        event('assistant.message', toolRequests=declarations),
+        event('external_tool.requested', requestId='sdk-request', toolCallId='sdk-call', toolName='probe',
+              arguments=args, hasHandler=False),
+    ], [delta('done'), message('done'), event('session.idle')])
+    for method in ('open_session', 'advance', 'drop_session', 'save_session', 'attached_sessions', 'prune'):
+        monkeypatch.setattr(fake, method, getattr(registry.adapter, method), raising=False)
+    client = profile.create_client(api_key='one')
+    options = kwargs()
+    options.update(tools=[{'type': 'function', 'function': schema('probe')}],
+                   extra_body={'_copilot_sdk': {'session_id': 'stream-close-at-tools'}})
+    stream = client.chat.completions.create(**options, stream=True)
+    for chunk in stream:
+        if chunk.choices and getattr(chunk.choices[0].delta, 'tool_calls', None):
+            break
+    stream.close()
+    assert client._paused is stream.ticket and not stream.ticket.cancelled.is_set()
+    assert list(stream) == []  # closed by the consumer: the remaining tail is dropped
+    assert not any(method == 'abort' for method, _ in wire.calls)
