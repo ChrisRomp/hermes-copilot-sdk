@@ -256,3 +256,72 @@ async def test_a_reused_call_id_with_a_changed_declaration_is_not_a_replay(name,
     with pytest.raises(CopilotError, match="did not resolve its declared tool calls") as caught:
         await _empty_stop(name, ending=_ending(name, *changed))
     assert caught.value.code == "copilot_tool_state_lost"
+
+
+def _mixed_pause(name, sibling):
+    """A mixed batch paused on Hermes: id1 is Hermes's call, and the runtime
+    denied (or completed) its sibling id2 itself before the hand-back."""
+    trace = list(fixed("permission"))
+    split = max(i for i, row in enumerate(trace) if row["type"] == "external_tool.requested") + 2
+    first = trace[:split]
+    assert first[-1]["type"] == "tool.execution_complete" and first[-1]["data"]["toolCallId"] == "id2"
+    first[-1] = event("tool.execution_complete", toolCallId="id2", success=sibling == "completed")
+    head = ([event("session.fusion_resolved", pattern="single", phasePlan=[], fusionId="f1")]
+            if name == "fusion-single" else [])
+    return [*head, *first]
+
+
+def _replay(id2_slot=2):
+    """The mixed batch's declaration, seen again after the hand-back."""
+    return event("assistant.message", content="", toolRequests=[
+        {"toolCallId": "id1", "name": "fixture_lookup", "arguments": {"slot": 1}},
+        {"toolCallId": "id2", "name": "fixture_label", "arguments": {"slot": id2_slot}}])
+
+
+async def _mixed_empty_stop(name, sibling, *rows):
+    reg, wire = make_registry(_mixed_pause(name, sibling), _ending(name, *rows))
+    paused = await run(reg, config=SETTINGS[name], tools=("fixture_lookup",), ticket=_ticket(name))
+    assert [c.id for c in paused.choices[0].message.tool_calls] and paused.choices[0].finish_reason == "tool_calls"
+    assistant, *replies = results(paused, content="reacted")
+    return reg, wire, await run(reg, [USER, assistant, *replies], config=SETTINGS[name], tools=("fixture_lookup",),
+                                ticket=_ticket(name))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("sibling", ["denied", "completed"])
+async def test_a_replayed_mixed_batch_keeps_its_runtime_settled_sibling_settled(name, sibling):
+    # The replay repeats the sibling the runtime denied or ran itself in the
+    # earlier round: it is settled, not an unresolved call.
+    reg, wire, stop = await _mixed_empty_stop(name, sibling, _replay())
+    choice = stop.choices[0]
+    assert choice.finish_reason == "stop" and choice.message.content == "" and not choice.message.tool_calls
+    assert len(wire.replies) == 1 and _kept_nothing(reg)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("sibling", ["denied", "completed"])
+async def test_a_settled_siblings_id_with_a_changed_declaration_is_not_a_replay(name, sibling):
+    with pytest.raises(CopilotError, match="did not resolve its declared tool calls"):
+        await _mixed_empty_stop(name, sibling, _replay(id2_slot=3))
+
+
+def test_a_settled_sibling_with_unparsable_arguments_never_breaks_the_hand_back():
+    # The runtime denied a call whose arguments aren't a JSON object: the next
+    # round still begins, and only the same raw declaration replays it.
+    from copilot_sdk.turn import Turn
+
+    def declare(args):
+        return {"type": "assistant.message", "data": {"content": "", "toolRequests": [
+            {"toolCallId": "x1", "name": "fixture_lookup", "arguments": args}]}}
+
+    turn = Turn(("fixture_lookup",))
+    turn.observe(declare("not json"))
+    turn.observe({"type": "tool.execution_complete", "data": {"toolCallId": "x1", "success": False}})
+    turn.begin_round()
+    turn.observe(declare("not json"))
+    assert turn.unresolved() == []
+    turn.begin_round()
+    turn.observe(declare("other"))
+    assert turn.unresolved() == ["x1"]

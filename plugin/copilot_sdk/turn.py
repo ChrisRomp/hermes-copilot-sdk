@@ -53,11 +53,18 @@ class Turn:
         self.notices = (FusionNotices(display_names or {}, lambda row: self.emit_status(row))
                         if (awaiting_route or auto_resolved) else None)
         self.ledger = {}
+        # Calls the runtime denied or ran itself in an earlier round of this
+        # turn, as (ID, name, arguments): a replay of one is not a new call.
+        self.settled = set()
+        self.declarations = {}
+        self.failed = set()
+        self.native = set()
         self.seen_requests = seen_requests if seen_requests is not None else set()
         self.billed = billed if billed is not None else set()
         self.begin_round()
 
     def begin_round(self):
+        self.settled.update(self.identity(cid) for cid in self.failed | self.native if cid in self.declarations)
         self.meter = Meter()
         self.declarations = {}
         self.live = {}
@@ -138,17 +145,23 @@ class Turn:
         """A call declared this round, as ``(ID, name, arguments)``."""
         row = next((r for r in self.declarations[cid].get("toolRequests") or ()
                     if identifier(r.get("toolCallId")) == cid), {})
-        return cid, row.get("name"), arguments(row.get("arguments"))
+        try:
+            args = arguments(row.get("arguments"))
+        except CopilotError:
+            # Never a handed-back request's (those were validated); only
+            # the same raw declaration matches it again.
+            args = ("unparsed", repr(row.get("arguments")))
+        return cid, row.get("name"), args
 
     def unresolved(self):
         """Tool calls declared this round that are neither live, handed back
         to Hermes this turn, nor completed or denied by the runtime. A
-        declaration replays a handed-back call only if its ID, name and
+        declaration replays an earlier call only if its ID, name and
         arguments all match: a reused ID with another declaration is a new call."""
         handed_back = {(request.call_id, request.name, request.arguments) for request in self.ledger.values()}
         return [cid for cid in self.declarations
                 if cid not in self.live and cid not in self.failed and cid not in self.native
-                and self.identity(cid) not in handed_back]
+                and (identity := self.identity(cid)) not in handed_back and identity not in self.settled]
 
     def finish(self, model, *, idle):
         if self.error is not None:

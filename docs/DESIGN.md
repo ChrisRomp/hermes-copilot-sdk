@@ -516,7 +516,10 @@ These stay errors:
   covers Fusion's staged and routing no-answer endings too. A declaration
   repeats a handed-back call only with the same ID, name and arguments; a
   reused ID with another name or arguments is a new call, unresolved unless
-  the runtime settles it. Calls the runtime completed or denied itself stay settled;
+  the runtime settles it. Calls the runtime completed or denied itself stay
+  settled for the rest of the turn: a later round that repeats one of them
+  (same ID, name and arguments), as a replay of a mixed batch does, is not an
+  unresolved call;
 - a root `session.error`, mapped like any runtime error
   ([failure handling](#failure-handling));
 - an empty first round with no tool round (a prompt turn that settles with no
