@@ -179,22 +179,32 @@ def overflow():
     return CopilotError("The request exceeds the model's context window", 400, "context_length_exceeded")
 
 
-def _error_fields(*records):
+# Where a record keeps its text and category. session.error uses message and
+# errorType; Fusion failures (fusion_completed, fusion_phase_failed) use
+# errorMessage and failureReason/reason.
+_MESSAGE_KEYS = ("message", "errorMessage")
+_KIND_KEYS = ("errorType", "type", "failureReason", "reason")
+
+
+def _error_fields(*records, depth=3):
+    # An event envelope ({"type", "data"}) or an error body ({"error"}) is
+    # unwrapped, so the classifier sees the same fields however it's passed.
     for record in records:
         if isinstance(record, Mapping):
             yield record
-            if isinstance(nested := record.get("error"), Mapping):
-                yield nested
+            if depth:
+                yield from _error_fields(record.get("data"), record.get("error"), depth=depth - 1)
 
 
 def map_error(exc=None, event=None):
     if isinstance(exc, CopilotError):
         return exc
     records = tuple(_error_fields(event, getattr(exc, "data", None), getattr(exc, "body", None)))
-    kinds = {str(row.get("errorType", row.get("type", ""))).lower() for row in records}
+    kinds = {str(row[key]).lower() for row in records for key in _KIND_KEYS if row.get(key)}
     codes = {str(row.get("errorCode", row.get("code", ""))).lower() for row in records}
     codes.add(str(getattr(exc, "code", "")).lower())
-    message = " ".join([str(exc or ""), *(str(row.get("message", "")) for row in records)]).lower()
+    message = " ".join([str(exc or ""), *(str(row[key]) for row in records for key in _MESSAGE_KEYS
+                                          if row.get(key))]).lower()
     # Policy and tier refusals win over incidental transport/overflow words.
     if ("tier" in kinds or any("tier" in code for code in codes)
             or any(x in message for x in ("fusion tier", "fusiontier", "auto tier"))):

@@ -568,7 +568,7 @@ A Fusion turn can end legitimately with no committed text. The SDK allows `send_
 | Turn outcome | Plugin returns |
 |---|---|
 | Cancelled (Hermes interrupt, abort, cancelled `fusion_completed`, root `session.idle` with `aborted`) | `copilot_aborted` (400; or request cancellation on interrupt); no 422 |
-| Failed (`session.error`, `fusion_completed.outcome` other than `completed`, or a failed phase with no later commit) | the sanitized runtime error; no 422 |
+| Failed (`session.error`, `fusion_completed.outcome` other than `completed`, or a failed phase with no later commit) | the sanitized runtime error, classified from the event's own fields (`errorMessage` and `failureReason`/`reason` as well as `session.error`'s `message`/`errorType`), so a quota, rate-limit or policy refusal stays terminal (`402`/`429`/`403`) rather than a retryable `503`; no 422 |
 | Ended on live external tool requests | those `tool_calls`; no text required |
 | Committed-state inconsistency: one `(commitId, messageId)` with different content, or a committed root message whose `commitId`/`fusionId` contradicts `fusion_completed` | `copilot_fusion_missing_commit` (422), plus one INFO line with the commit's shape as counts only (messages, how many carry tools, phase categories (`commentary`, `final_answer`, or a fixed `other` for any other value; upstream phase strings are never logged), whether `apiCallId`/`chunkIndex` are present, how many match the commit and Fusion IDs); never content or IDs |
 | Committed root messages for the completed commit, the last of which has text | the selected answer (below) |

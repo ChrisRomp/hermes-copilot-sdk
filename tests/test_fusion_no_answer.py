@@ -396,3 +396,31 @@ def test_single_answers_without_a_commit_whatever_its_plan(plan):
     response, batch = turn.finish('fusion', idle=True)
     assert not batch and response.choices[0].message.content == 'answer'
     assert response.choices[0].finish_reason == 'stop' and emitted == [('content', 'answer')]
+
+
+# Fusion failures carry their text in errorMessage (fusion_completed, a failed
+# phase); a quota, rate-limit or policy refusal stays terminal, never a 503.
+@pytest.mark.parametrize('tail, status, code', [
+    pytest.param([completed('failed', errorMessage='429 Too Many Requests')], 429, 'rate_limit_exceeded',
+                 id='completed-rate-limit'),
+    pytest.param([completed('failed', errorMessage='402 Payment Required: quota exhausted')], 402,
+                 'insufficient_quota', id='completed-quota'),
+    pytest.param([completed('failed', failureReason='quota')], 402, 'insufficient_quota',
+                 id='completed-quota-reason'),
+    pytest.param([completed('failed', errorMessage='Model is not enabled by your organization policy')], 403,
+                 'copilot_account_policy', id='completed-policy'),
+    pytest.param([event('assistant.fusion_phase_failed', conversationScope='root', reason='error',
+                        errorMessage='429 rate limited')], 429, 'rate_limit_exceeded', id='phase-rate-limit'),
+    pytest.param([event('assistant.fusion_phase_failed', conversationScope='root', reason='error',
+                        errorMessage='quota exceeded (402)')], 402, 'insufficient_quota', id='phase-quota'),
+])
+def test_fusion_failure_text_is_classified_terminal(tail, status, code):
+    from copilot_sdk.errors import classify
+
+    turn, emitted = staged(*tail)
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    error = exc.value
+    assert (error.status_code, error.code, error.terminal) == (status, code, True) and not emitted
+    hint = classify(error, status_code=error.status_code)
+    assert hint['retryable'] is False and hint['should_rotate_credential'] is False
