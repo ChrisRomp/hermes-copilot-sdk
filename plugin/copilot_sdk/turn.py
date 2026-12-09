@@ -134,6 +134,14 @@ class Turn:
                 batch.append(request)
         return batch
 
+    def unresolved(self):
+        """Tool calls declared this round that are neither live, handed back
+        to Hermes this turn, nor completed or denied by the runtime."""
+        handed_back = {request.call_id for request in self.ledger.values()}
+        return [cid for cid in self.declarations
+                if cid not in self.live and cid not in handed_back
+                and cid not in self.failed and cid not in self.native]
+
     def finish(self, model, *, idle):
         if self.error is not None:
             raise map_error(event=self.error)
@@ -148,6 +156,10 @@ class Turn:
         if not batch and not content:
             if not (self.no_answer or self.ledger or self.after_tools):
                 raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+            if self.unresolved():
+                # A call declared this round that was never handed back nor
+                # settled by the runtime: an empty stop would silently drop it.
+                raise handback_failed("SDK did not resolve its declared tool calls")
             if not self.no_answer:
                 # A model may end a tool round with no text (a reaction can be
                 # the reply): an empty stop, for Hermes's own empty-response handling.

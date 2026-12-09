@@ -13,7 +13,8 @@ import pytest
 from copilot_sdk.errors import CopilotError, classify
 from copilot_sdk.facade import _Ticket
 from copilot_sdk.registry import _settled_round
-from test_handback import CONFIG, CRED, FUSION, GRANTLESS, NUDGE, USER, event, fixed, make_registry, results, run
+from test_handback import (CONFIG, CRED, FUSION, GRANTLESS, NUDGE, USER, _single_pause, event, fixed,
+                           make_registry, results, run)
 
 SINGLE = replace(FUSION, model=("fusion", "high"))
 SETTINGS = {"fixed": CONFIG, "fusion-single": SINGLE}
@@ -178,3 +179,64 @@ async def test_a_live_batch_the_sdk_never_resolved_is_still_an_error():
     reg, _ = make_registry([*trace[:first], event("session.idle")])
     with pytest.raises(CopilotError, match="did not resolve its live tool batch"):
         await run(reg, tools=("fixture_lookup", "fixture_label"))
+
+
+def _declared(cid="id9", *after, slot=2):
+    """A later round that declares a tool call: the runtime then requests it,
+    settles it itself, or never does anything about it."""
+    return [event("assistant.message", content="",
+                  toolRequests=[{"toolCallId": cid, "name": "fixture_lookup", "arguments": {"slot": slot}}]), *after]
+
+
+def _ending(name, *rows):
+    return [*rows, *(COMPLETED if name == "fusion-single" else [event("session.idle")])]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+async def test_an_empty_stop_never_drops_a_declared_call_the_sdk_left_unresolved(name):
+    # After a completed hand-back, the model declares another call, and the
+    # runtime goes idle with no request or completion for it: an error, never
+    # a successful empty stop that silently drops the call.
+    with pytest.raises(CopilotError, match="did not resolve its declared tool calls") as caught:
+        await _empty_stop(name, ending=_ending(name, *_declared()))
+    assert caught.value.code == "copilot_tool_state_lost" and caught.value.terminal
+
+
+@pytest.mark.asyncio
+async def test_a_fusion_routing_no_answer_never_drops_an_unresolved_declared_call():
+    # The documented routing-mode empty stop (the route never resolves) is an
+    # empty stop too: a declared call the runtime left unresolved fails it.
+    reg, wire = make_registry(_single_pause(route=False),
+                              [*_declared(), event("assistant.message", content="unattributed"), event("session.idle")])
+    paused = await run(reg, config=FUSION, tools=("fixture_lookup",), ticket=_Ticket("fusion", None, False))
+    assistant, *replies = results(paused, content="executed")
+    with pytest.raises(CopilotError, match="did not resolve its declared tool calls"):
+        await run(reg, [USER, assistant, *replies], config=FUSION, tools=("fixture_lookup",),
+                  ticket=_Ticket("fusion", None, False))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("settled", [
+    _declared("id9", event("tool.execution_complete", toolCallId="id9", success=True)),
+    _declared("id9", event("tool.execution_complete", toolCallId="id9", success=False)),
+    _declared("id1", slot=1),  # the handed-back call's declaration, seen again
+], ids=["runtime-completed", "runtime-denied", "handed-back"])
+async def test_an_empty_stop_over_declarations_the_runtime_settled_still_stands(name, settled):
+    reg, wire, stop, *_ = await _empty_stop(name, ending=_ending(name, *settled))
+    choice = stop.choices[0]
+    assert choice.finish_reason == "stop" and choice.message.content == "" and not choice.message.tool_calls
+    assert len(wire.replies) == 1 and _kept_nothing(reg)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+async def test_a_continuation_that_declares_a_call_it_never_requests_is_an_error(name):
+    # The nudged retry (a rebuilt continuation, no live hand-back this turn)
+    # declares a call and settles idle without requesting it.
+    reg, wire, _, assistant, replies = await _empty_stop(name, _ending(name, *_declared()))
+    with pytest.raises(CopilotError, match="did not resolve its declared tool calls"):
+        await run(reg, [USER, assistant, *_nudged(replies)], config=SETTINGS[name], tools=("fixture_lookup",),
+                  ticket=_ticket(name))
+    assert len(wire.replies) == 1

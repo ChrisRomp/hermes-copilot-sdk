@@ -509,6 +509,12 @@ These stay errors:
 
 - a live batch the SDK never resolved before going idle:
   `copilot_tool_state_lost` (400, terminal);
+- a tool call the round declared but the SDK never resolved: no
+  `external_tool.requested` for it, no hand-back earlier in the turn, and no
+  runtime completion or denial (`Turn.unresolved`). An empty stop would drop
+  the call silently, so it is `copilot_tool_state_lost` (400, terminal). This
+  covers Fusion's staged and routing no-answer endings too. Calls the runtime
+  completed or denied itself stay settled;
 - a root `session.error`, mapped like any runtime error
   ([failure handling](#failure-handling));
 - an empty first round with no tool round (a prompt turn that settles with no
