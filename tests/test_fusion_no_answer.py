@@ -351,6 +351,26 @@ def test_commit_contradicting_fusion_completed_is_422():
     assert is_422(exc)
 
 
+@pytest.mark.parametrize('rows', [
+    pytest.param([committed('stale', commitId='c0')], id='only-another-commit'),
+    pytest.param([committed('stale', 'm0', commitId='c0'), committed('final')], id='another-commit-then-ours'),
+    pytest.param([committed('final'), committed('later', 'm2', commitId='c0')], id='ours-then-another-commit'),
+])
+def test_commit_id_contradicting_fusion_completed_is_422(rows):
+    # A root message of this Fusion under another commit ID is contradictory,
+    # never filtered away into an empty stop that Hermes could nudge or resend.
+    turn, emitted = staged(*rows, completed())
+    with pytest.raises(CopilotError) as exc:
+        turn.finish('fusion', idle=True)
+    assert is_422(exc) and not emitted
+
+
+def test_another_fusion_s_commit_is_not_this_turn_s_answer():
+    turn, emitted = staged(committed('earlier', 'm0', commitId='c0', fusionId='f0'), committed('final'), completed())
+    assert turn.finish('fusion', idle=True)[0].choices[0].message.content == 'final'
+    assert emitted == [('content', 'final')]
+
+
 def test_exactly_one_commit_is_the_answer():
     turn, emitted = staged(committed('final'), completed())
     response, _ = turn.finish('fusion', idle=True)

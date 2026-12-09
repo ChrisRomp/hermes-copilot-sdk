@@ -229,8 +229,12 @@ class Output:
             if self.phase_failure is not None and not done:
                 raise map_error(event={'data': self.phase_failure})
             commit, fusion_id = done.get('commitId'), done.get('fusionId') or self.fusion_id
-            rows = [row for row in self.committed if done and row['commit'] == commit]
-            if any(row['fusion'] != fusion_id for row in rows):
+            # Validate before selecting: a root message of this commit or of
+            # this Fusion must carry both IDs. One under another commit ID is
+            # contradictory, not filtered away into an empty stop.
+            rows = [row for row in self.committed if done and commit is not None and (
+                row['commit'] == commit or fusion_id is not None and row['fusion'] == fusion_id)]
+            if any((row['commit'], row['fusion']) != (commit, fusion_id) for row in rows):
                 raise self.commit_error(commit, fusion_id)
             if not rows:
                 return self.no_answer('completed without root answer' if done else 'no fusion_completed')
