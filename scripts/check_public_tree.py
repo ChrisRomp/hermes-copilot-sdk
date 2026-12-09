@@ -46,7 +46,8 @@ _RESERVED = r"(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|[a-z0-9-]+\.(?:exampl
 _EMAIL_ALLOWED = re.compile(
     r"(?i)(?:[a-z0-9._+-]+@users\.noreply\.github\.com"   # GitHub noreply
     rf"|[a-z0-9._%+-]+@{_RESERVED}|{_RESERVED}@[a-z0-9.-]+"
-    r"|git@github\.com)$")                                 # SSH clone URL
+    r"|git@github\.com"                                   # SSH clone URL
+    r"|noreply@github\.com)$")                             # GitHub web-flow committer
 
 # (label, regex, allow-predicate or None). Case-sensitive unless (?i).
 PATTERNS: list[tuple[str, re.Pattern[str], Callable[[str], bool] | None]] = [
