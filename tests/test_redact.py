@@ -45,6 +45,23 @@ def test_each_pattern_is_masked(raw, kept, gone):
     assert kept in out and gone not in out
 
 
+# Alphabetic credentials (Base64 of "user:pass", letters-only tokens) that the
+# free-text scheme heuristic leaves alone: an explicit header value is always masked.
+@pytest.mark.parametrize("raw, kept, gone", [
+    ("Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic [redacted]", "dXNlcjpwYXNz"),
+    ("authorization: bearer fixturetokenvalue", "authorization: bearer [redacted]", "fixturetokenvalue"),
+    ("Authorization: token fixturetokenvalue", "Authorization: token [redacted]", "fixturetokenvalue"),
+    ('{"Authorization": "Basic dXNlcjpwYXNz"}', '"Authorization": "Basic [redacted]"', "dXNlcjpwYXNz"),
+    ("Proxy-Authorization: Bearer fixturetokenvalue", "Proxy-Authorization: Bearer [redacted]",
+     "fixturetokenvalue"),
+    ("Authorization: Custom fixturetokenvalue sent", "Authorization: [redacted] sent", "fixturetokenvalue"),
+    ("Authorization: fixturetokenvalue", "Authorization: [redacted]", "fixturetokenvalue"),
+])
+def test_authorization_header_values_are_masked_whatever_the_scheme(raw, kept, gone):
+    out = redact(raw)
+    assert kept in out and gone not in out
+
+
 def test_long_free_text_is_one_bounded_line():
     out = redact("prompt line one\n\tline two " + "x" * 500, 60)
     assert len(out) == 60 and out.endswith("…") and "\n" not in out and "line one line two" in out
@@ -54,6 +71,7 @@ def test_long_free_text_is_one_bounded_line():
 @pytest.mark.parametrize("text", [
     "Copilot SDK rejected abort: session is not running (HTTP 409, code=session_idle) after 12.5s, 3 retries",
     "Bearer authentication required",
+    "authorization failed for this request",
     "claude-sonnet-5 at plugin/copilot_sdk/sdk_compat.py:565",
     "max_tokens=4096 prompt_tokens: 1200 the GitHub token was refreshed during a tool pause",
     "session 123e4567-e89b-" + "12d3-a456-426614174000 copilot-sdk://runtime/chat/completions",

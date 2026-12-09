@@ -20,10 +20,17 @@ _DATA_URI = re.compile(r"\bdata:([\w.+-]+/[\w.+-]+)?[^\s,]*,[^\s'\"<>)\]}]*", re
 # scheme://[userinfo@]host[:port][/path][?query][#fragment]
 _URL = re.compile(r"\b([a-z][a-z0-9+.-]*://)(?:[^\s/?#@'\"<>]*@)?([^\s/?#'\"<>]*)([^\s?#'\"<>]*)"
                   r"(\?[^\s#'\"<>]*)?(#[^\s'\"<>]*)?", re.I)
+# An explicit authorization header's value is masked whatever it looks like
+# (purely alphabetic Base64 included). A known scheme name is kept; any other
+# leading word may be the credential itself, so it goes with the value.
+_AUTH_SCHEMES = frozenset({"basic", "bearer", "token", "digest", "negotiate", "ntlm", "dpop", "hoba", "mutual",
+                           "vapid", "gnap", "privatetoken", "concealed", "aws4-hmac-sha256"})
+_AUTH_HEADER = re.compile(r"""(?<![A-Za-z0-9_])(authorization["']?\s*[:=]\s*["']?)"""
+                          r"""(?:([A-Za-z][A-Za-z0-9._~+/-]*)[ \t]+(?=[^\s"',;&}]))?([^\s"',;&}]+)""", re.I)
 # A credential after an auth scheme has a digit or symbol; "Bearer authentication" stays.
 _AUTH_SCHEME = re.compile(r"\b(bearer|basic)\s+(?=[A-Za-z_-]*[0-9.~+/=])[A-Za-z0-9._~+/=-]{8,}", re.I)
 _SECRET_FIELD = re.compile(
-    r"""(?<![A-Za-z0-9])((?:[A-Za-z_-]*(?:token|secret|password|passwd|api[_-]?key)|authorization|cookie|"""
+    r"""(?<![A-Za-z0-9])((?:[A-Za-z_-]*(?:token|secret|password|passwd|api[_-]?key)|cookie|"""
     r"""set-cookie)["']?\s*[:=]\s*["']?)(?!\[redacted|bearer\s|basic\s)([^\s"',;&}]+)""", re.I)
 _GITHUB_TOKEN = re.compile(r"\b(?:gh[opusr]_[A-Za-z0-9_]{8,}|github_pat_[A-Za-z0-9_]{8,})")
 _JWT = re.compile(r"\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*")
@@ -48,11 +55,17 @@ def _blob(match: re.Match[str]) -> str:
     return "[redacted-blob]" if mixed else run
 
 
+def _auth_header(match: re.Match[str]) -> str:
+    prefix, scheme, _value = match.groups()
+    return f"{prefix}{scheme} [redacted]" if scheme and scheme.lower() in _AUTH_SCHEMES else f"{prefix}[redacted]"
+
+
 def redact(value: object, limit: int = LIMIT) -> str:
     """``value`` as one line with secrets, private data and blobs masked, at most ``limit`` characters."""
     text = value if isinstance(value, str) else str(value)
     text = _DATA_URI.sub(lambda m: f"data:{m[1] or ''},[redacted]", text)
     text = _URL.sub(_url, text)
+    text = _AUTH_HEADER.sub(_auth_header, text)
     text = _AUTH_SCHEME.sub(lambda m: f"{m[1]} [redacted]", text)
     text = _SECRET_FIELD.sub(lambda m: f"{m[1]}[redacted]", text)
     text = _GITHUB_TOKEN.sub("[redacted-token]", text)
