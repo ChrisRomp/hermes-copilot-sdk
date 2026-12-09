@@ -134,13 +134,21 @@ class Turn:
                 batch.append(request)
         return batch
 
+    def identity(self, cid):
+        """A call declared this round, as ``(ID, name, arguments)``."""
+        row = next((r for r in self.declarations[cid].get("toolRequests") or ()
+                    if identifier(r.get("toolCallId")) == cid), {})
+        return cid, row.get("name"), arguments(row.get("arguments"))
+
     def unresolved(self):
         """Tool calls declared this round that are neither live, handed back
-        to Hermes this turn, nor completed or denied by the runtime."""
-        handed_back = {request.call_id for request in self.ledger.values()}
+        to Hermes this turn, nor completed or denied by the runtime. A
+        declaration replays a handed-back call only if its ID, name and
+        arguments all match: a reused ID with another declaration is a new call."""
+        handed_back = {(request.call_id, request.name, request.arguments) for request in self.ledger.values()}
         return [cid for cid in self.declarations
-                if cid not in self.live and cid not in handed_back
-                and cid not in self.failed and cid not in self.native]
+                if cid not in self.live and cid not in self.failed and cid not in self.native
+                and self.identity(cid) not in handed_back]
 
     def finish(self, model, *, idle):
         if self.error is not None:

@@ -240,3 +240,19 @@ async def test_a_continuation_that_declares_a_call_it_never_requests_is_an_error
         await run(reg, [USER, assistant, *_nudged(replies)], config=SETTINGS[name], tools=("fixture_lookup",),
                   ticket=_ticket(name))
     assert len(wire.replies) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("changed", [
+    [event("assistant.message", content="",
+           toolRequests=[{"toolCallId": "id1", "name": "fixture_lookup", "arguments": {"slot": 2}}])],
+    [event("assistant.message", content="",
+           toolRequests=[{"toolCallId": "id1", "name": "fixture_label", "arguments": {"slot": 1}}])],
+], ids=["arguments", "name"])
+async def test_a_reused_call_id_with_a_changed_declaration_is_not_a_replay(name, changed):
+    # The handed-back call's ID, declared again with other arguments or another
+    # tool: a new call the SDK never resolved, never dropped as a replay.
+    with pytest.raises(CopilotError, match="did not resolve its declared tool calls") as caught:
+        await _empty_stop(name, ending=_ending(name, *changed))
+    assert caught.value.code == "copilot_tool_state_lost"
