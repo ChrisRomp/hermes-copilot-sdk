@@ -423,6 +423,8 @@ class LazyFacade:
             except TimeoutError:
                 if ticket.future.done():
                     raise  # the operation's own TimeoutError
+        if ticket.future.done():
+            return ticket.future.result()  # settled as the window lapsed: the result stands
         raise ticket.timed_out()
 
     def _sync(self, options):
@@ -453,7 +455,9 @@ class LazyFacade:
             assert ticket.future is not None
             wrapped = asyncio.wrap_future(ticket.future)
             while not wrapped.done():
-                if (wait := ticket.remaining()) <= 0:
+                if ticket.future.done():
+                    wait = None  # settled: only the hop to this loop is left, never a timeout
+                elif (wait := ticket.remaining()) <= 0:
                     raise ticket.timed_out()
                 await asyncio.wait({wrapped}, timeout=wait)
             response = wrapped.result()

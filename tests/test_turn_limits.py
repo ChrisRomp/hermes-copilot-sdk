@@ -2,6 +2,9 @@
 keepalive against Hermes's stale-stream detector, and the honest hand-back timeout
 (docs/DESIGN.md#progress-and-timeouts)."""
 import logging
+import threading
+from concurrent.futures import Future
+from types import SimpleNamespace as NS
 
 import httpx
 import pytest
@@ -121,6 +124,123 @@ def test_paced_progress_outlives_the_outer_window(fake):
     text = "".join(c.choices[0].delta.content or "" for c in stream if c.choices
                    if getattr(c.choices[0].delta, "content", None))
     assert text == "done"
+
+
+# -- a finished response is never discarded by a late deadline check ----------
+
+def _lapse(ticket, which):
+    """Move the clock past the ticket's window without sleeping: the consumer paused."""
+    if which == "idle":
+        ticket.last_progress -= ticket.idle + 1.0
+    else:
+        ticket.started -= ticket.total + 1.0
+    assert ticket.remaining() <= 0
+
+
+def _settled_stream(fake, events):
+    fake.events = events
+    stream = profile.create_client(api_key="one").chat.completions.create(
+        **kwargs(), stream=True, timeout=httpx.Timeout(5.0, read=0.5))
+    stream.ticket.future.result(timeout=5)  # the runtime finished; Hermes hasn't read on
+    return stream
+
+
+def _text(chunks):
+    return "".join(c.choices[0].delta.content or "" for c in chunks
+                   if c.choices and getattr(c.choices[0].delta, "content", None))
+
+
+@pytest.mark.parametrize("which", ["idle", "total"])
+def test_stream_delivers_a_finished_response_after_a_consumer_pause(fake, which):
+    # Only _DONE is left in the queue when the window lapses.
+    stream = _settled_stream(fake, [event("assistant.message_delta", deltaContent="hel"),
+                                    event("assistant.message_delta", deltaContent="lo"), message("hello")])
+    chunks = []
+    while stream.events.qsize() > 1:
+        chunks.append(next(stream))
+    _lapse(stream.ticket, which)
+    chunks += list(stream)
+    assert _text(chunks) == "hello"
+    assert chunks[-2].choices[0].finish_reason == "stop"
+    assert chunks[-1].usage is not None
+
+
+@pytest.mark.parametrize("which", ["idle", "total"])
+def test_stream_delivers_queued_deltas_after_a_consumer_pause(fake, which):
+    stream = _settled_stream(fake, [event("assistant.message_delta", deltaContent="hel"),
+                                    event("assistant.message_delta", deltaContent="lo"), message("hello")])
+    _lapse(stream.ticket, which)
+    chunks = list(stream)
+    assert _text(chunks) == "hello"
+    assert chunks[-2].choices[0].finish_reason == "stop"
+
+
+def test_stream_finishes_when_the_done_marker_is_not_queued_yet(fake):
+    # The future can report done before its callback queues _DONE.
+    stream = _settled_stream(fake, [message("hello")])
+    while stream.events.qsize():
+        stream.events.get_nowait()
+    _lapse(stream.ticket, "idle")
+    chunks = list(stream)
+    assert chunks[-2].choices[0].finish_reason == "stop"
+
+
+def test_stream_still_times_out_when_nothing_arrived():
+    ticket = _Ticket("fixed", None, False)
+    ticket.future, ticket.idle = Future(), 0.0
+    failed = []
+    client = NS(_submit=lambda options, **_: ticket, _settle=lambda *a: None,
+                _cancel_ticket=lambda *a, **k: None,
+                _failed=lambda t, exc: failed.append(exc) or CopilotError("timed out", 504, "timeout"))
+    stream = stream_mod.Stream(client, {})
+    with pytest.raises(CopilotError):
+        next(stream)
+    assert isinstance(failed[0], TurnTimeout)
+
+
+def _done_ticket(result=None, exc=None):
+    ticket = _Ticket("fixed", None, False)
+    ticket.future, ticket.idle = Future(), 0.0  # the window has already lapsed
+    ticket.future.set_exception(exc) if exc else ticket.future.set_result(result)
+    return ticket
+
+
+def test_wait_returns_a_result_that_settled_as_the_window_lapsed():
+    assert LazyFacade._wait(_done_ticket("answer")) == "answer"
+    with pytest.raises(ValueError, match="own error"):
+        LazyFacade._wait(_done_ticket(exc=ValueError("own error")))
+    pending = _done_ticket("unused")
+    pending.future = Future()
+    with pytest.raises(TurnTimeout):
+        LazyFacade._wait(pending)
+
+
+class _SettledElsewhere(Future):
+    """Completes on another thread as it is wrapped, like the runtime's loop
+    finishing a turn: the copy to the caller's loop is still one hop away."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.value = value
+
+    def add_done_callback(self, fn):
+        super().add_done_callback(fn)
+        if not self.done():
+            worker = threading.Thread(target=self.set_result, args=(self.value,))
+            worker.start()
+            worker.join()
+
+
+@pytest.mark.asyncio
+async def test_async_returns_a_result_that_settled_as_the_window_lapsed(monkeypatch):
+    response = NS(choices=[NS(finish_reason="stop")])
+    ticket = _Ticket("fixed", None, False)
+    ticket.future, ticket.idle = _SettledElsewhere(response), 0.0
+    facade = LazyFacade.__new__(LazyFacade)
+    monkeypatch.setattr(facade, "_submit", lambda options: ticket, raising=False)
+    monkeypatch.setattr(facade, "_settle", lambda *a: None, raising=False)
+    # The lapsed window must not win the hop of a result that already exists.
+    assert await facade._async({}) is response
 
 
 # -- honest hand-back timeout --------------------------------------------------

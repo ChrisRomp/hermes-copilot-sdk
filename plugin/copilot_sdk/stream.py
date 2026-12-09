@@ -62,13 +62,18 @@ class Stream:
         try:
             while True:
                 # The ticket's window moves with runtime progress (docs/DESIGN.md#progress-and-timeouts).
+                # It bounds a wait for the runtime, not delivery: anything that
+                # already arrived is delivered even when the consumer paused
+                # past the window, so a finished response is never a timeout.
                 remaining = self.ticket.remaining()
-                if remaining <= 0:
-                    raise self.ticket.timed_out()
                 try:
-                    item = self.events.get(timeout=remaining)
+                    item = self.events.get(timeout=remaining) if remaining > 0 else self.events.get_nowait()
                 except Empty:
-                    continue  # progress may have moved the window; re-check
+                    if remaining > 0:
+                        continue  # progress may have moved the window; re-check
+                    if not self.ticket.future.done():
+                        raise self.ticket.timed_out() from None
+                    item = _DONE  # settled; its done callback may not have queued _DONE yet
                 if self.closed.is_set() or self.ticket.cancelled.is_set():
                     raise StopIteration
                 if item is _DONE:
