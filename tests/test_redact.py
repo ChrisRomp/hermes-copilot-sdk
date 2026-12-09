@@ -54,12 +54,61 @@ def test_each_pattern_is_masked(raw, kept, gone):
     ('{"Authorization": "Basic dXNlcjpwYXNz"}', '"Authorization": "Basic [redacted]"', "dXNlcjpwYXNz"),
     ("Proxy-Authorization: Bearer fixturetokenvalue", "Proxy-Authorization: Bearer [redacted]",
      "fixturetokenvalue"),
-    ("Authorization: Custom fixturetokenvalue sent", "Authorization: [redacted] sent", "fixturetokenvalue"),
+    ("Authorization: Custom fixturetokenvalue sent", "Authorization: [redacted]", "fixturetokenvalue"),
     ("Authorization: fixturetokenvalue", "Authorization: [redacted]", "fixturetokenvalue"),
 ])
 def test_authorization_header_values_are_masked_whatever_the_scheme(raw, kept, gone):
     out = redact(raw)
     assert kept in out and gone not in out
+
+
+# A credential header's whole value goes, not just its first cookie, word or
+# list item: header lines to the end of the line, quoted (JSON, dict repr,
+# header-pair) values to their closing quote.
+SESSION = ("firstfixture", "sessfixturevalue", "lastfixture")
+
+
+@pytest.mark.parametrize("raw, kept", [
+    ("Cookie: a=firstfixture; sess=sessfixturevalue; z=lastfixture", "Cookie: [redacted]"),
+    ("cookie:a=firstfixture;sess=sessfixturevalue;z=lastfixture", "cookie:[redacted]"),
+    ('{"Cookie": "a=firstfixture; sess=sessfixturevalue; z=lastfixture", "Host": "api.github.com"}',
+     '{"Cookie": "[redacted]", "Host": "api.github.com"}'),
+    ("{'cookie': 'a=firstfixture; sess=sessfixturevalue; z=lastfixture'}", "{'cookie': '[redacted]'}"),
+    ("[('cookie', 'a=firstfixture; sess=sessfixturevalue; z=lastfixture')]", "[('cookie', '[redacted]')]"),
+    ("Set-Cookie: sess=sessfixturevalue; Path=/; HttpOnly, z=lastfixture; a=firstfixture",
+     "Set-Cookie: [redacted]"),
+    ('{"Set-Cookie": "sess=sessfixturevalue; a=firstfixture; z=lastfixture; Secure"}',
+     '{"Set-Cookie": "[redacted]"}'),
+    ('{"set-cookie": "sess=\\"sessfixturevalue\\"; a=firstfixture; z=lastfixture"}',
+     '{"set-cookie": "[redacted]"}'),
+    ("headers: Cookie: a=firstfixture; sess=sessfixturevalue; z=lastfixture\r\nHost: api.github.com",
+     "headers: Cookie: [redacted] Host: api.github.com"),
+    ('truncated {"Cookie": "a=firstfixture; sess=sessfixturevalue; z=lastfixture', 'truncated {"Cookie": "[redacted]'),
+])
+def test_cookie_headers_are_masked_whole(raw, kept):
+    out = redact(raw, 500)
+    assert out == kept and not any(s in out for s in SESSION)
+
+
+@pytest.mark.parametrize("raw, kept", [
+    ('{"Authorization": "Basic firstfixture sessfixturevalue lastfixture"}', '{"Authorization": "Basic [redacted]"}'),
+    ('{"Proxy-Authorization": "Bearer firstfixture,sessfixturevalue lastfixture"}',
+     '{"Proxy-Authorization": "Bearer [redacted]"}'),
+    ('Authorization: Digest username="firstfixture", response="sessfixturevalue", nc=lastfixture',
+     "Authorization: Digest [redacted]"),
+    ("X-Proxy-Authorization: firstfixture sessfixturevalue lastfixture", "X-Proxy-Authorization: [redacted]"),
+    ("X-Api-Key: firstfixture sessfixturevalue lastfixture", "X-Api-Key: [redacted]"),
+    ('{"X-Api-Key": "firstfixture,sessfixturevalue lastfixture"}', '{"X-Api-Key": "[redacted]"}'),
+    ("X-GitHub-Token: firstfixture,sessfixturevalue;lastfixture", "X-GitHub-Token: [redacted]"),
+    ('{"X-Goog-Api-Key": "firstfixture sessfixturevalue lastfixture"}', '{"X-Goog-Api-Key": "[redacted]"}'),
+    ("Api-Key: firstfixture sessfixturevalue lastfixture", "Api-Key: [redacted]"),
+    ("Private-Token: firstfixture sessfixturevalue lastfixture", "Private-Token: [redacted]"),
+    ('{"client_secret": "firstfixture sessfixturevalue lastfixture"}', '{"client_secret": "[redacted]"}'),
+    ("{'password': 'firstfixture,sessfixturevalue lastfixture'}", "{'password': '[redacted]'}"),
+])
+def test_other_credential_header_values_are_masked_whole(raw, kept):
+    out = redact(raw, 500)
+    assert out == kept and not any(s in out for s in SESSION)
 
 
 def test_long_free_text_is_one_bounded_line():

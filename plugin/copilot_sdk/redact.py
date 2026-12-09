@@ -27,6 +27,22 @@ _AUTH_SCHEMES = frozenset({"basic", "bearer", "token", "digest", "negotiate", "n
                            "vapid", "gnap", "privatetoken", "concealed", "aws4-hmac-sha256"})
 _AUTH_HEADER = re.compile(r"""(?<![A-Za-z0-9_])(authorization["']?\s*[:=]\s*["']?)"""
                           r"""(?:([A-Za-z][A-Za-z0-9._~+/-]*)[ \t]+(?=[^\s"',;&}]))?([^\s"',;&}]+)""", re.I)
+_SCHEME_WORD = re.compile(r"([A-Za-z][A-Za-z0-9._~+/-]*)[ \t]+\S")
+# Credential-bearing headers: any (Proxy-)Authorization or (Set-)Cookie, Api-Key,
+# and hyphenated *-Token, *-Key, *-Secret, *-Password names (X-Api-Key,
+# X-GitHub-Token, Private-Token). Their value is one credential however it is
+# delimited (cookies by ';', lists by ',', Digest params by spaces), so it is
+# masked whole, never up to its first separator.
+_HEADER = r"(?:[A-Za-z0-9]+-)*(?:authorization|cookie)|(?:[A-Za-z0-9]+-)+(?:token|key|secret|password)|api-?key"
+_FIELD = r"[A-Za-z0-9_-]*(?:token|secret|password|passwd|api[_-]?key)"
+# A quoted value (JSON, a dict repr, a ('name', 'value') pair) up to its
+# closing quote, or to the end of the line if the text was cut off.
+_QUOTED_CREDENTIAL = re.compile(
+    rf"""(?<![A-Za-z0-9_-])(?P<lead>(?P<nq>["']?)(?:{_HEADER}|{_FIELD})(?P=nq)(?:\s*[:=]|(?<=["'])\s*,)\s*)"""
+    r"""(?P<q>["'])(?P<value>(?:\\.|(?!(?P=q))[^\\\r\n])*)(?P<end>(?P=q)?)""", re.I)
+# A header line's unquoted value runs to the end of the line.
+_HEADER_LINE = re.compile(rf"""(?<![A-Za-z0-9_-])(?P<lead>(?:{_HEADER})["']?[ \t]*:[ \t]*)"""
+                          r"""(?P<value>[^\s"'][^\r\n]*)""", re.I)
 # A credential after an auth scheme has a digit or symbol; "Bearer authentication" stays.
 _AUTH_SCHEME = re.compile(r"\b(bearer|basic)\s+(?=[A-Za-z_-]*[0-9.~+/=])[A-Za-z0-9._~+/=-]{8,}", re.I)
 _SECRET_FIELD = re.compile(
@@ -55,6 +71,17 @@ def _blob(match: re.Match[str]) -> str:
     return "[redacted-blob]" if mixed else run
 
 
+def _credential(match: re.Match[str]) -> str:
+    # The whole value goes; an Authorization value keeps a known scheme name.
+    value, quote = match["value"], match.groupdict().get("q") or ""
+    if not value:
+        return match[0]
+    scheme = _SCHEME_WORD.match(value)
+    keep = (scheme[1] + " " if scheme and "authorization" in match["lead"].lower()
+            and scheme[1].lower() in _AUTH_SCHEMES else "")
+    return f"{match['lead']}{quote}{keep}[redacted]{match.groupdict().get('end') or ''}"
+
+
 def _auth_header(match: re.Match[str]) -> str:
     prefix, scheme, _value = match.groups()
     return f"{prefix}{scheme} [redacted]" if scheme and scheme.lower() in _AUTH_SCHEMES else f"{prefix}[redacted]"
@@ -65,6 +92,8 @@ def redact(value: object, limit: int = LIMIT) -> str:
     text = value if isinstance(value, str) else str(value)
     text = _DATA_URI.sub(lambda m: f"data:{m[1] or ''},[redacted]", text)
     text = _URL.sub(_url, text)
+    text = _QUOTED_CREDENTIAL.sub(_credential, text)
+    text = _HEADER_LINE.sub(_credential, text)
     text = _AUTH_HEADER.sub(_auth_header, text)
     text = _AUTH_SCHEME.sub(lambda m: f"{m[1]} [redacted]", text)
     text = _SECRET_FIELD.sub(lambda m: f"{m[1]}[redacted]", text)
