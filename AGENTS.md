@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository. Human contributors
 
 ## What this is
 
-A Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK. Target: Hermes **v0.23.2**, `microsoft-copilot-sdk==2.0.9`, Python 3.11–3.14. Read [docs/DESIGN.md](docs/DESIGN.md) before changing auth, turn handling, tool hand-back, Fusion output, context and turn lifecycle, or accounting. Known gaps are in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
+A Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK. Target: Hermes **v0.23.2**, `microsoft-copilot-sdk==2.0.9`, Python 3.14 (the only version Hermes v0.23.2 supports). Read [docs/DESIGN.md](docs/DESIGN.md) before changing auth, turn handling, tool hand-back, Fusion output, context and turn lifecycle, or accounting. Known gaps are in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
 
 ## Layout
 

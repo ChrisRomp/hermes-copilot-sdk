@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.11", "3.14"]
+        python: ["3.14"]  # Hermes v0.23.2 supports only Python 3.14
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,12 +55,8 @@ jobs:
           uv venv --python "${{ matrix.python }}" .venv
           # Same resolution as scripts/dev-harness.sh setup: Hermes's locked deps,
           # without building Hermes itself (it runs from the checkout via PYTHONPATH).
-          # Hermes gates every dep on Python >= 3.14; the filter drops that gate so
-          # 3.11 gets the same pins, and fails if the export looks wrong.
           uv export --project hermes-agent --frozen --no-dev --no-emit-local --no-hashes \
-            --prune browser-harness > hermes-export.txt
-          plugin-repo/scripts/ungate-hermes-requirements.sh \
-            < hermes-export.txt > hermes-requirements.txt
+            --prune browser-harness > hermes-requirements.txt
           uv pip install --python .venv/bin/python -r hermes-requirements.txt \
             "microsoft-copilot-sdk==${COPILOT_SDK_VERSION}" pytest pytest-asyncio
           # Fail here, not at collection, if Hermes's core deps are missing.

@@ -136,14 +136,10 @@ if [[ "$mode" == setup ]]; then
     # Export the exact upstream resolution without building/installing Hermes.
     # Browser tooling is out of scope: browser-harness's Pillow pin conflicts
     # with the upstream lock's Pillow override.
-    # Hermes gates every dep on Python >= 3.14; the filter drops that gate so
-    # HERMES_DEV_PYTHON=3.11 gets the same pins (same step as CI).
-    export_file=$(mktemp "$dev/tmp/hermes-export.XXXXXX")
     requirements=$(mktemp "$dev/tmp/hermes-requirements.XXXXXX")
-    trap 'rm -f -- "$export_file" "$requirements"' EXIT
+    trap 'rm -f -- "$requirements"' EXIT
     protected yes "${clean_env[@]}" "$uv" --no-config export --project "$pinned" \
-        --frozen --no-dev --no-emit-local --no-hashes --prune browser-harness > "$export_file"
-    "$repo/scripts/ungate-hermes-requirements.sh" < "$export_file" > "$requirements"
+        --frozen --no-dev --no-emit-local --no-hashes --prune browser-harness > "$requirements"
     protected no "${clean_env[@]}" "$uv" --no-config pip install --python "$python" --exact \
         -r "$requirements" 'microsoft-copilot-sdk==2.0.9' pytest pytest-asyncio
     protected yes "${clean_env[@]}" "$python" -c 'import openai, ruamel.yaml, pydantic, httpx, copilot'
