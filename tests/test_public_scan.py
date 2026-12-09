@@ -86,6 +86,7 @@ def test_generic_patterns_flag_each_category(tmp_path, label, text):
     "someone" + AT + "example.com",
     "https://github.com" + AT + "example.test/login",
     "git" + AT + "github.com:owner/repo.git",
+    "GitHub <noreply" + AT + "github.com>",
     "/" + "Users/<name>/x and /" + "home/$USER/x",
     "COPILOT_" + "TOKEN=<token>",
     "self.local = args.internal",
