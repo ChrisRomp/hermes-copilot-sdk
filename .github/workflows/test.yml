@@ -1,0 +1,76 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  HERMES_REF: v0.23.2
+  # Full commit of tag v0.23.2; checking out by SHA keeps CI immune to tag moves.
+  HERMES_SHA: ae2a81ccc00e9b7c06301523e5bb09608397149c
+  COPILOT_SDK_VERSION: 2.0.9
+
+jobs:
+  offline:
+    name: Offline suite (Hermes v0.23.2, Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.14"]  # Hermes v0.23.2 supports only Python 3.14
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: plugin-repo
+          persist-credentials: false
+
+      - name: Check out Hermes ${{ env.HERMES_REF }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ env.HERMES_SHA }}
+          path: hermes-agent
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+
+      - name: Scan public tree
+        working-directory: plugin-repo
+        run: scripts/check-public-tree.sh
+
+      - name: Install Hermes dependencies and the Copilot SDK
+        run: |
+          uv venv --python "${{ matrix.python }}" .venv
+          # Same resolution as scripts/dev-harness.sh setup: Hermes's locked deps,
+          # without building Hermes itself (it runs from the checkout via PYTHONPATH).
+          uv export --project hermes-agent --frozen --no-dev --no-emit-local --no-hashes \
+            --prune browser-harness > hermes-requirements.txt
+          uv pip install --python .venv/bin/python -r hermes-requirements.txt \
+            "microsoft-copilot-sdk==${COPILOT_SDK_VERSION}" pytest pytest-asyncio
+          # Fail here, not at collection, if Hermes's core deps are missing.
+          .venv/bin/python -c 'import openai, ruamel.yaml, pydantic, httpx, copilot'
+
+      - name: Run offline tests
+        working-directory: plugin-repo
+        env:
+          PYTHONPATH: ${{ github.workspace }}/hermes-agent:${{ github.workspace }}/plugin-repo/plugin:${{ github.workspace }}/plugin-repo
+          HERMES_DISABLE_LAZY_INSTALLS: "1"
+          DO_NOT_TRACK: "1"
+          GH_TELEMETRY: "false"
+        run: |
+          export HOME="$RUNNER_TEMP/home" HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          mkdir -p "$HOME" "$HERMES_HOME"
+          # Live tests skip unless COPILOT_SDK_LIVE=1; never set it in CI.
+          "$GITHUB_WORKSPACE/.venv/bin/python" -m pytest -q

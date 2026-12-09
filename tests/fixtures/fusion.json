@@ -1,0 +1,2663 @@
+{
+  "sdk": "2.0.9",
+  "cases": {
+    "standard-simple": [
+      {
+        "line": 9,
+        "type": "session.auto_mode_resolved",
+        "id": "id1",
+        "chosenModel": "mai-code-2-flash"
+      },
+      {
+        "line": 32,
+        "type": "assistant.message",
+        "id": "id8",
+        "messageId": "id9",
+        "turnId": "id10",
+        "model": "mai-code-2-flash",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id11",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 37,
+        "type": "external_tool.requested",
+        "id": "id12",
+        "requestId": "id13",
+        "toolCallId": "id11",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 38,
+        "type": "pause",
+        "requestId": "id13",
+        "during": [],
+        "pendingRequestIds": [
+          "id13"
+        ]
+      },
+      {
+        "line": 39,
+        "type": "external_tool.completed",
+        "id": "id14",
+        "requestId": "id13"
+      },
+      {
+        "line": 40,
+        "type": "reply",
+        "requestId": "id13",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 42,
+        "type": "tool.execution_complete",
+        "id": "id15",
+        "toolCallId": "id11",
+        "success": true
+      },
+      {
+        "line": 44,
+        "type": "duplicate_reply",
+        "requestId": "id13",
+        "success": false
+      },
+      {
+        "line": 60,
+        "type": "assistant.message",
+        "id": "id21",
+        "messageId": "id22",
+        "turnId": "id23",
+        "model": "mai-code-2-flash",
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 68,
+        "type": "session.idle",
+        "id": "id24"
+      }
+    ],
+    "high-complex": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "cascade",
+        "policy": "standard",
+        "phasePlan": [
+          {
+            "conditional": false,
+            "kind": "primary",
+            "role": "solver",
+            "scope": "root"
+          },
+          {
+            "conditional": false,
+            "kind": "judge",
+            "role": "judge",
+            "scope": "review"
+          },
+          {
+            "conditional": true,
+            "kind": "repair",
+            "role": "solver",
+            "scope": "root"
+          }
+        ],
+        "ruleId": "default",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "assistant.fusion_phase_started",
+        "id": "id4",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "gpt-6.1-sol"
+      },
+      {
+        "line": 34,
+        "type": "assistant.message",
+        "id": "id11",
+        "messageId": "id12",
+        "turnId": "id13",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id14",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 40,
+        "type": "external_tool.requested",
+        "id": "id15",
+        "requestId": "id16",
+        "toolCallId": "id14",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 41,
+        "type": "pause",
+        "requestId": "id16",
+        "during": [],
+        "pendingRequestIds": [
+          "id16"
+        ]
+      },
+      {
+        "line": 42,
+        "type": "external_tool.completed",
+        "id": "id17",
+        "requestId": "id16"
+      },
+      {
+        "line": 43,
+        "type": "reply",
+        "requestId": "id16",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 46,
+        "type": "tool.execution_complete",
+        "id": "id18",
+        "toolCallId": "id14",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 48,
+        "type": "duplicate_reply",
+        "requestId": "id16",
+        "success": false
+      },
+      {
+        "line": 64,
+        "type": "assistant.message",
+        "id": "id23",
+        "messageId": "id24",
+        "turnId": "id25",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id26",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 70,
+        "type": "external_tool.requested",
+        "id": "id27",
+        "requestId": "id28",
+        "toolCallId": "id26",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 71,
+        "type": "pause",
+        "requestId": "id28",
+        "during": [],
+        "pendingRequestIds": [
+          "id28"
+        ]
+      },
+      {
+        "line": 72,
+        "type": "external_tool.completed",
+        "id": "id29",
+        "requestId": "id28"
+      },
+      {
+        "line": 73,
+        "type": "reply",
+        "requestId": "id28",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 76,
+        "type": "tool.execution_complete",
+        "id": "id30",
+        "toolCallId": "id26",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 140,
+        "type": "assistant.message",
+        "id": "id35",
+        "messageId": "id36",
+        "turnId": "id37",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 145,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id38",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "gpt-6.1-sol",
+        "status": "succeeded"
+      },
+      {
+        "line": 146,
+        "type": "assistant.fusion_phase_started",
+        "id": "id39",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "pattern": "cascade",
+        "model": "gpt-6-luna"
+      },
+      {
+        "line": 160,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id45",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "model": "gpt-6-luna",
+        "status": "succeeded"
+      },
+      {
+        "line": 162,
+        "type": "assistant.fusion_phase_started",
+        "id": "id46",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "claude-opus-5.5"
+      },
+      {
+        "line": 178,
+        "type": "assistant.message",
+        "id": "id53",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 184,
+        "type": "external_tool.requested",
+        "id": "id56",
+        "requestId": "id57",
+        "toolCallId": "id55",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 185,
+        "type": "pause",
+        "requestId": "id57",
+        "during": [],
+        "pendingRequestIds": [
+          "id57"
+        ]
+      },
+      {
+        "line": 186,
+        "type": "external_tool.completed",
+        "id": "id58",
+        "requestId": "id57"
+      },
+      {
+        "line": 187,
+        "type": "reply",
+        "requestId": "id57",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 190,
+        "type": "tool.execution_complete",
+        "id": "id59",
+        "toolCallId": "id55",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 206,
+        "type": "assistant.message",
+        "id": "id65",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 212,
+        "type": "external_tool.requested",
+        "id": "id68",
+        "requestId": "id69",
+        "toolCallId": "id67",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 213,
+        "type": "pause",
+        "requestId": "id69",
+        "during": [],
+        "pendingRequestIds": [
+          "id69"
+        ]
+      },
+      {
+        "line": 214,
+        "type": "external_tool.completed",
+        "id": "id70",
+        "requestId": "id69"
+      },
+      {
+        "line": 215,
+        "type": "reply",
+        "requestId": "id69",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 218,
+        "type": "tool.execution_complete",
+        "id": "id71",
+        "toolCallId": "id67",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 245,
+        "type": "assistant.message",
+        "id": "id77",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 250,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id79",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "claude-opus-5.5",
+        "status": "succeeded"
+      },
+      {
+        "line": 253,
+        "type": "assistant.message",
+        "id": "id80",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 255,
+        "type": "tool.execution_complete",
+        "id": "id82",
+        "toolCallId": "id55",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 258,
+        "type": "assistant.message",
+        "id": "id83",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 260,
+        "type": "tool.execution_complete",
+        "id": "id84",
+        "toolCallId": "id67",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 263,
+        "type": "assistant.message",
+        "id": "id85",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 265,
+        "type": "session.fusion_completed",
+        "id": "id86",
+        "pattern": "cascade",
+        "turnId": "id2",
+        "fusionId": "id3",
+        "commitId": "id81",
+        "finalSourcePhaseId": "id47",
+        "finalSourceModel": "claude-opus-5.5",
+        "requestCount": 7,
+        "phaseCount": 3,
+        "outcome": "completed"
+      },
+      {
+        "line": 269,
+        "type": "session.idle",
+        "id": "id87"
+      }
+    ],
+    "max-complex": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "single",
+        "policy": "max",
+        "phasePlan": [],
+        "ruleId": "solo_sonnet55_max_rule_11",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "session.auto_mode_resolved",
+        "id": "id4",
+        "chosenModel": "claude-sonnet-5.5"
+      },
+      {
+        "line": 33,
+        "type": "assistant.message",
+        "id": "id11",
+        "messageId": "id12",
+        "turnId": "id13",
+        "model": "claude-sonnet-5.5",
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id14",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 39,
+        "type": "external_tool.requested",
+        "id": "id15",
+        "requestId": "id16",
+        "toolCallId": "id14",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 40,
+        "type": "pause",
+        "requestId": "id16",
+        "during": [],
+        "pendingRequestIds": [
+          "id16"
+        ]
+      },
+      {
+        "line": 41,
+        "type": "external_tool.completed",
+        "id": "id17",
+        "requestId": "id16"
+      },
+      {
+        "line": 42,
+        "type": "reply",
+        "requestId": "id16",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 44,
+        "type": "tool.execution_complete",
+        "id": "id18",
+        "toolCallId": "id14",
+        "success": true
+      },
+      {
+        "line": 46,
+        "type": "duplicate_reply",
+        "requestId": "id16",
+        "success": false
+      },
+      {
+        "line": 62,
+        "type": "assistant.message",
+        "id": "id24",
+        "messageId": "id25",
+        "turnId": "id26",
+        "model": "claude-sonnet-5.5",
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id27",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 68,
+        "type": "external_tool.requested",
+        "id": "id28",
+        "requestId": "id29",
+        "toolCallId": "id27",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 69,
+        "type": "pause",
+        "requestId": "id29",
+        "during": [],
+        "pendingRequestIds": [
+          "id29"
+        ]
+      },
+      {
+        "line": 70,
+        "type": "external_tool.completed",
+        "id": "id30",
+        "requestId": "id29"
+      },
+      {
+        "line": 71,
+        "type": "reply",
+        "requestId": "id29",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 73,
+        "type": "tool.execution_complete",
+        "id": "id31",
+        "toolCallId": "id27",
+        "success": true
+      },
+      {
+        "line": 83,
+        "type": "error",
+        "class": "TimeoutError"
+      }
+    ],
+    "max-variant": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "single",
+        "policy": "max",
+        "phasePlan": [],
+        "ruleId": "solo_astra62_high_low_debug_codegen",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "session.auto_mode_resolved",
+        "id": "id4",
+        "chosenModel": "gpt-6.2-astra"
+      },
+      {
+        "line": 34,
+        "type": "assistant.message",
+        "id": "id10",
+        "messageId": "id11",
+        "turnId": "id12",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id13",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 39,
+        "type": "external_tool.requested",
+        "id": "id14",
+        "requestId": "id15",
+        "toolCallId": "id13",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 40,
+        "type": "pause",
+        "requestId": "id15",
+        "during": [],
+        "pendingRequestIds": [
+          "id15"
+        ]
+      },
+      {
+        "line": 41,
+        "type": "external_tool.completed",
+        "id": "id16",
+        "requestId": "id15"
+      },
+      {
+        "line": 42,
+        "type": "reply",
+        "requestId": "id15",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 44,
+        "type": "tool.execution_complete",
+        "id": "id17",
+        "toolCallId": "id13",
+        "success": true
+      },
+      {
+        "line": 46,
+        "type": "duplicate_reply",
+        "requestId": "id15",
+        "success": false
+      },
+      {
+        "line": 63,
+        "type": "assistant.message",
+        "id": "id22",
+        "messageId": "id23",
+        "turnId": "id24",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id25",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 68,
+        "type": "external_tool.requested",
+        "id": "id26",
+        "requestId": "id27",
+        "toolCallId": "id25",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 69,
+        "type": "pause",
+        "requestId": "id27",
+        "during": [],
+        "pendingRequestIds": [
+          "id27"
+        ]
+      },
+      {
+        "line": 70,
+        "type": "external_tool.completed",
+        "id": "id28",
+        "requestId": "id27"
+      },
+      {
+        "line": 71,
+        "type": "reply",
+        "requestId": "id27",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 73,
+        "type": "tool.execution_complete",
+        "id": "id29",
+        "toolCallId": "id25",
+        "success": true
+      },
+      {
+        "line": 91,
+        "type": "assistant.message",
+        "id": "id34",
+        "messageId": "id35",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 98,
+        "type": "session.fusion_completed",
+        "id": "id37",
+        "pattern": "single",
+        "turnId": "id2",
+        "fusionId": "id3",
+        "commitId": "id38",
+        "finalSourcePhaseId": null,
+        "finalSourceModel": "gpt-6.2-astra",
+        "requestCount": 3,
+        "phaseCount": 0,
+        "outcome": "completed"
+      },
+      {
+        "line": 102,
+        "type": "session.idle",
+        "id": "id39"
+      }
+    ],
+    "high-variant": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "cascade",
+        "policy": "standard",
+        "phasePlan": [
+          {
+            "conditional": false,
+            "kind": "primary",
+            "role": "solver",
+            "scope": "root"
+          },
+          {
+            "conditional": false,
+            "kind": "judge",
+            "role": "judge",
+            "scope": "review"
+          },
+          {
+            "conditional": true,
+            "kind": "repair",
+            "role": "solver",
+            "scope": "root"
+          }
+        ],
+        "ruleId": "default",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "assistant.fusion_phase_started",
+        "id": "id4",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "gpt-6.1-sol"
+      },
+      {
+        "line": 34,
+        "type": "assistant.message",
+        "id": "id11",
+        "messageId": "id12",
+        "turnId": "id13",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id14",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 40,
+        "type": "external_tool.requested",
+        "id": "id15",
+        "requestId": "id16",
+        "toolCallId": "id14",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 41,
+        "type": "pause",
+        "requestId": "id16",
+        "during": [],
+        "pendingRequestIds": [
+          "id16"
+        ]
+      },
+      {
+        "line": 42,
+        "type": "external_tool.completed",
+        "id": "id17",
+        "requestId": "id16"
+      },
+      {
+        "line": 43,
+        "type": "reply",
+        "requestId": "id16",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 46,
+        "type": "tool.execution_complete",
+        "id": "id18",
+        "toolCallId": "id14",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 48,
+        "type": "duplicate_reply",
+        "requestId": "id16",
+        "success": false
+      },
+      {
+        "line": 64,
+        "type": "assistant.message",
+        "id": "id23",
+        "messageId": "id24",
+        "turnId": "id25",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id26",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 70,
+        "type": "external_tool.requested",
+        "id": "id27",
+        "requestId": "id28",
+        "toolCallId": "id26",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 71,
+        "type": "pause",
+        "requestId": "id28",
+        "during": [],
+        "pendingRequestIds": [
+          "id28"
+        ]
+      },
+      {
+        "line": 72,
+        "type": "external_tool.completed",
+        "id": "id29",
+        "requestId": "id28"
+      },
+      {
+        "line": 73,
+        "type": "reply",
+        "requestId": "id28",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 76,
+        "type": "tool.execution_complete",
+        "id": "id30",
+        "toolCallId": "id26",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 123,
+        "type": "assistant.message",
+        "id": "id35",
+        "messageId": "id36",
+        "turnId": "id37",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 128,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id38",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "gpt-6.1-sol",
+        "status": "succeeded"
+      },
+      {
+        "line": 129,
+        "type": "assistant.fusion_phase_started",
+        "id": "id39",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "pattern": "cascade",
+        "model": "gpt-6-luna"
+      },
+      {
+        "line": 145,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id45",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "model": "gpt-6-luna",
+        "status": "succeeded"
+      },
+      {
+        "line": 147,
+        "type": "assistant.fusion_phase_started",
+        "id": "id46",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "claude-opus-5.5"
+      },
+      {
+        "line": 163,
+        "type": "assistant.message",
+        "id": "id53",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 169,
+        "type": "external_tool.requested",
+        "id": "id56",
+        "requestId": "id57",
+        "toolCallId": "id55",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 170,
+        "type": "pause",
+        "requestId": "id57",
+        "during": [],
+        "pendingRequestIds": [
+          "id57"
+        ]
+      },
+      {
+        "line": 171,
+        "type": "external_tool.completed",
+        "id": "id58",
+        "requestId": "id57"
+      },
+      {
+        "line": 172,
+        "type": "reply",
+        "requestId": "id57",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 175,
+        "type": "tool.execution_complete",
+        "id": "id59",
+        "toolCallId": "id55",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 191,
+        "type": "assistant.message",
+        "id": "id65",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 197,
+        "type": "external_tool.requested",
+        "id": "id68",
+        "requestId": "id69",
+        "toolCallId": "id67",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 198,
+        "type": "pause",
+        "requestId": "id69",
+        "during": [],
+        "pendingRequestIds": [
+          "id69"
+        ]
+      },
+      {
+        "line": 199,
+        "type": "external_tool.completed",
+        "id": "id70",
+        "requestId": "id69"
+      },
+      {
+        "line": 200,
+        "type": "reply",
+        "requestId": "id69",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 203,
+        "type": "tool.execution_complete",
+        "id": "id71",
+        "toolCallId": "id67",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 229,
+        "type": "assistant.message",
+        "id": "id77",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 234,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id79",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "claude-opus-5.5",
+        "status": "succeeded"
+      },
+      {
+        "line": 237,
+        "type": "assistant.message",
+        "id": "id80",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 239,
+        "type": "tool.execution_complete",
+        "id": "id82",
+        "toolCallId": "id55",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 242,
+        "type": "assistant.message",
+        "id": "id83",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209
+        ],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 244,
+        "type": "tool.execution_complete",
+        "id": "id84",
+        "toolCallId": "id67",
+        "success": true,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 247,
+        "type": "assistant.message",
+        "id": "id85",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 249,
+        "type": "session.fusion_completed",
+        "id": "id86",
+        "pattern": "cascade",
+        "turnId": "id2",
+        "fusionId": "id3",
+        "commitId": "id81",
+        "finalSourcePhaseId": "id47",
+        "finalSourceModel": "claude-opus-5.5",
+        "requestCount": 7,
+        "phaseCount": 3,
+        "outcome": "completed"
+      },
+      {
+        "line": 253,
+        "type": "session.idle",
+        "id": "id87"
+      }
+    ],
+    "max-debug": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "single",
+        "policy": "max",
+        "phasePlan": [],
+        "ruleId": "solo_astra_xhigh_rule_7",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "session.auto_mode_resolved",
+        "id": "id4",
+        "chosenModel": "gpt-6.2-astra"
+      },
+      {
+        "line": 34,
+        "type": "assistant.message",
+        "id": "id10",
+        "messageId": "id11",
+        "turnId": "id12",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id13",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 39,
+        "type": "external_tool.requested",
+        "id": "id14",
+        "requestId": "id15",
+        "toolCallId": "id13",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 40,
+        "type": "pause",
+        "requestId": "id15",
+        "during": [],
+        "pendingRequestIds": [
+          "id15"
+        ]
+      },
+      {
+        "line": 41,
+        "type": "external_tool.completed",
+        "id": "id16",
+        "requestId": "id15"
+      },
+      {
+        "line": 43,
+        "type": "reply",
+        "requestId": "id15",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 44,
+        "type": "tool.execution_complete",
+        "id": "id17",
+        "toolCallId": "id13",
+        "success": true
+      },
+      {
+        "line": 46,
+        "type": "duplicate_reply",
+        "requestId": "id15",
+        "success": false
+      },
+      {
+        "line": 63,
+        "type": "assistant.message",
+        "id": "id22",
+        "messageId": "id23",
+        "turnId": "id24",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id25",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 68,
+        "type": "external_tool.requested",
+        "id": "id26",
+        "requestId": "id27",
+        "toolCallId": "id25",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 69,
+        "type": "pause",
+        "requestId": "id27",
+        "during": [],
+        "pendingRequestIds": [
+          "id27"
+        ]
+      },
+      {
+        "line": 70,
+        "type": "external_tool.completed",
+        "id": "id28",
+        "requestId": "id27"
+      },
+      {
+        "line": 71,
+        "type": "reply",
+        "requestId": "id27",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 73,
+        "type": "tool.execution_complete",
+        "id": "id29",
+        "toolCallId": "id25",
+        "success": true
+      },
+      {
+        "line": 93,
+        "type": "assistant.message",
+        "id": "id34",
+        "messageId": "id35",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 98,
+        "type": "assistant.message",
+        "id": "id37",
+        "messageId": "id38",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 100,
+        "type": "assistant.message",
+        "id": "id39",
+        "messageId": "id40",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 103,
+        "type": "assistant.message",
+        "id": "id41",
+        "messageId": "id42",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 108,
+        "type": "assistant.message",
+        "id": "id43",
+        "messageId": "id44",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 110,
+        "type": "assistant.message",
+        "id": "id45",
+        "messageId": "id46",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 114,
+        "type": "assistant.message",
+        "id": "id47",
+        "messageId": "id48",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 117,
+        "type": "assistant.message",
+        "id": "id49",
+        "messageId": "id50",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 119,
+        "type": "assistant.message",
+        "id": "id51",
+        "messageId": "id52",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 122,
+        "type": "assistant.message",
+        "id": "id53",
+        "messageId": "id54",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 124,
+        "type": "assistant.message",
+        "id": "id55",
+        "messageId": "id56",
+        "turnId": "id36",
+        "model": "gpt-6.2-astra",
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 138,
+        "type": "session.fusion_completed",
+        "id": "id57",
+        "pattern": "single",
+        "turnId": "id2",
+        "fusionId": "id3",
+        "commitId": "id58",
+        "finalSourcePhaseId": null,
+        "finalSourceModel": "gpt-6.2-astra",
+        "requestCount": 3,
+        "phaseCount": 0,
+        "outcome": "completed"
+      },
+      {
+        "line": 142,
+        "type": "session.idle",
+        "id": "id59"
+      }
+    ],
+    "high-variant-handler": [
+      {
+        "line": 14,
+        "type": "session.fusion_resolved",
+        "id": "id1",
+        "pattern": "cascade",
+        "policy": "standard",
+        "phasePlan": [
+          {
+            "conditional": false,
+            "kind": "primary",
+            "role": "solver",
+            "scope": "root"
+          },
+          {
+            "conditional": false,
+            "kind": "judge",
+            "role": "judge",
+            "scope": "review"
+          },
+          {
+            "conditional": true,
+            "kind": "repair",
+            "role": "solver",
+            "scope": "root"
+          }
+        ],
+        "ruleId": "default",
+        "routeSource": "capi_plan",
+        "turnId": "id2",
+        "fusionId": "id3"
+      },
+      {
+        "line": 15,
+        "type": "assistant.fusion_phase_started",
+        "id": "id4",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "gpt-6.1-sol"
+      },
+      {
+        "line": 34,
+        "type": "assistant.message",
+        "id": "id11",
+        "messageId": "id12",
+        "turnId": "id13",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id14",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 40,
+        "type": "external_tool.requested",
+        "id": "id15",
+        "requestId": "id16",
+        "toolCallId": "id14",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 41,
+        "type": "handler",
+        "toolCallId": "id14",
+        "agentId": null,
+        "result": "74209",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 42,
+        "type": "external_tool.completed",
+        "id": "id17",
+        "requestId": "id16"
+      },
+      {
+        "line": 45,
+        "type": "tool.execution_complete",
+        "id": "id18",
+        "toolCallId": "id14",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 62,
+        "type": "assistant.message",
+        "id": "id23",
+        "messageId": "id24",
+        "turnId": "id25",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id26",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 68,
+        "type": "external_tool.requested",
+        "id": "id27",
+        "requestId": "id28",
+        "toolCallId": "id26",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 69,
+        "type": "handler",
+        "toolCallId": "id26",
+        "agentId": null,
+        "result": "74209",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 70,
+        "type": "external_tool.completed",
+        "id": "id29",
+        "requestId": "id28"
+      },
+      {
+        "line": 73,
+        "type": "tool.execution_complete",
+        "id": "id30",
+        "toolCallId": "id26",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        }
+      },
+      {
+        "line": 117,
+        "type": "assistant.message",
+        "id": "id35",
+        "messageId": "id36",
+        "turnId": "id37",
+        "model": "gpt-6.1-sol",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id5",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "gpt-6.1-sol"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 122,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id38",
+        "phaseId": "id5",
+        "phaseKind": "primary",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "gpt-6.1-sol",
+        "status": "succeeded"
+      },
+      {
+        "line": 123,
+        "type": "assistant.fusion_phase_started",
+        "id": "id39",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "pattern": "cascade",
+        "model": "gpt-6-luna"
+      },
+      {
+        "line": 137,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id45",
+        "phaseId": "id40",
+        "phaseKind": "judge",
+        "conversationScope": "review",
+        "role": "judge",
+        "model": "gpt-6-luna",
+        "status": "succeeded"
+      },
+      {
+        "line": 139,
+        "type": "assistant.fusion_phase_started",
+        "id": "id46",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "pattern": "cascade",
+        "model": "claude-opus-5.5"
+      },
+      {
+        "line": 155,
+        "type": "assistant.message",
+        "id": "id53",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 161,
+        "type": "external_tool.requested",
+        "id": "id56",
+        "requestId": "id57",
+        "toolCallId": "id55",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 162,
+        "type": "handler",
+        "toolCallId": "id55",
+        "agentId": null,
+        "result": "74209",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 163,
+        "type": "external_tool.completed",
+        "id": "id58",
+        "requestId": "id57"
+      },
+      {
+        "line": 166,
+        "type": "tool.execution_complete",
+        "id": "id59",
+        "toolCallId": "id55",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 182,
+        "type": "assistant.message",
+        "id": "id65",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 188,
+        "type": "external_tool.requested",
+        "id": "id68",
+        "requestId": "id69",
+        "toolCallId": "id67",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 189,
+        "type": "handler",
+        "toolCallId": "id67",
+        "agentId": null,
+        "result": "74209",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 190,
+        "type": "external_tool.completed",
+        "id": "id70",
+        "requestId": "id69"
+      },
+      {
+        "line": 193,
+        "type": "tool.execution_complete",
+        "id": "id71",
+        "toolCallId": "id67",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 216,
+        "type": "assistant.message",
+        "id": "id77",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 221,
+        "type": "assistant.fusion_phase_completed",
+        "id": "id79",
+        "phaseId": "id47",
+        "phaseKind": "repair",
+        "conversationScope": "root",
+        "role": "solver",
+        "model": "claude-opus-5.5",
+        "status": "succeeded"
+      },
+      {
+        "line": 224,
+        "type": "assistant.message",
+        "id": "id80",
+        "messageId": "id54",
+        "turnId": "id13",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id55",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 226,
+        "type": "tool.execution_complete",
+        "id": "id82",
+        "toolCallId": "id55",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 229,
+        "type": "assistant.message",
+        "id": "id83",
+        "messageId": "id66",
+        "turnId": "id25",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id67",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 231,
+        "type": "tool.execution_complete",
+        "id": "id84",
+        "toolCallId": "id67",
+        "success": false,
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        }
+      },
+      {
+        "line": 234,
+        "type": "assistant.message",
+        "id": "id85",
+        "messageId": "id78",
+        "turnId": "id37",
+        "model": "claude-opus-5.5",
+        "fusion": {
+          "fusionId": "id3",
+          "phaseId": "id47",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "pattern": "cascade",
+          "policy": "standard",
+          "role": "solver",
+          "commitId": "id81",
+          "sourceModel": "claude-opus-5.5"
+        },
+        "hasContent": true,
+        "syntheticNumbersPresent": [],
+        "toolRequests": []
+      },
+      {
+        "line": 236,
+        "type": "session.fusion_completed",
+        "id": "id86",
+        "pattern": "cascade",
+        "turnId": "id2",
+        "fusionId": "id3",
+        "commitId": "id81",
+        "finalSourcePhaseId": "id47",
+        "finalSourceModel": "claude-opus-5.5",
+        "requestCount": 7,
+        "phaseCount": 3,
+        "outcome": "completed"
+      },
+      {
+        "line": 240,
+        "type": "session.idle",
+        "id": "id87"
+      }
+    ],
+    "fixed-complex": [
+      {
+        "line": 37,
+        "type": "assistant.message",
+        "id": "id6",
+        "messageId": "id7",
+        "turnId": "id8",
+        "model": "gpt-6.2-sol",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id9",
+            "arguments": {
+              "slot": 1
+            }
+          }
+        ]
+      },
+      {
+        "line": 42,
+        "type": "external_tool.requested",
+        "id": "id10",
+        "requestId": "id11",
+        "toolCallId": "id9",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 1
+        }
+      },
+      {
+        "line": 43,
+        "type": "pause",
+        "requestId": "id11",
+        "during": [],
+        "pendingRequestIds": [
+          "id11"
+        ]
+      },
+      {
+        "line": 44,
+        "type": "external_tool.completed",
+        "id": "id12",
+        "requestId": "id11"
+      },
+      {
+        "line": 45,
+        "type": "reply",
+        "requestId": "id11",
+        "result": "74209",
+        "success": true
+      },
+      {
+        "line": 47,
+        "type": "tool.execution_complete",
+        "id": "id13",
+        "toolCallId": "id9",
+        "success": true
+      },
+      {
+        "line": 49,
+        "type": "duplicate_reply",
+        "requestId": "id11",
+        "success": false
+      },
+      {
+        "line": 76,
+        "type": "assistant.message",
+        "id": "id18",
+        "messageId": "id19",
+        "turnId": "id20",
+        "model": "gpt-6.2-sol",
+        "hasContent": false,
+        "syntheticNumbersPresent": [],
+        "toolRequests": [
+          {
+            "name": "get_magic_number",
+            "toolCallId": "id21",
+            "arguments": {
+              "slot": 3
+            }
+          }
+        ]
+      },
+      {
+        "line": 81,
+        "type": "external_tool.requested",
+        "id": "id22",
+        "requestId": "id23",
+        "toolCallId": "id21",
+        "toolName": "get_magic_number",
+        "arguments": {
+          "slot": 3
+        }
+      },
+      {
+        "line": 82,
+        "type": "pause",
+        "requestId": "id23",
+        "during": [],
+        "pendingRequestIds": [
+          "id23"
+        ]
+      },
+      {
+        "line": 83,
+        "type": "external_tool.completed",
+        "id": "id24",
+        "requestId": "id23"
+      },
+      {
+        "line": 84,
+        "type": "reply",
+        "requestId": "id23",
+        "result": "31907",
+        "success": true
+      },
+      {
+        "line": 86,
+        "type": "tool.execution_complete",
+        "id": "id25",
+        "toolCallId": "id21",
+        "success": true
+      },
+      {
+        "line": 97,
+        "type": "assistant.reasoning_delta",
+        "id": "id26"
+      },
+      {
+        "line": 270,
+        "type": "assistant.message_delta",
+        "id": "id27",
+        "messageId": "id28"
+      },
+      {
+        "line": 439,
+        "type": "assistant.message",
+        "id": "id33",
+        "messageId": "id28",
+        "turnId": "id34",
+        "model": "gpt-6.2-sol",
+        "hasContent": true,
+        "syntheticNumbersPresent": [
+          74209,
+          31907
+        ],
+        "toolRequests": []
+      },
+      {
+        "line": 448,
+        "type": "session.idle",
+        "id": "id35"
+      }
+    ]
+  }
+}

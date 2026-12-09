@@ -1,0 +1,850 @@
+{
+  "sdk": "2.0.9",
+  "cases": {
+    "standard-simple": {
+      "calls": [
+        {
+          "line": 26,
+          "type": "assistant.usage",
+          "id": "id1",
+          "model": "mai-code-2-flash",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id2",
+          "providerCallId": "id3",
+          "logicalRequestId": "id4",
+          "serviceRequestId": "id5",
+          "inputTokens": 3417,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id2",
+            "sourceSessionId": "id6",
+            "sequence": 1
+          },
+          "totalNanoAiu": 12292000.0
+        },
+        {
+          "line": 54,
+          "type": "assistant.usage",
+          "id": "id7",
+          "model": "mai-code-2-flash",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id8",
+          "providerCallId": "id9",
+          "logicalRequestId": "id10",
+          "serviceRequestId": "id11",
+          "inputTokens": 3450,
+          "outputTokens": 6,
+          "cacheReadTokens": 2560,
+          "cacheWriteTokens": 0,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id8",
+            "sourceSessionId": "id6",
+            "sequence": 2
+          },
+          "totalNanoAiu": 4116000.0
+        }
+      ],
+      "aggregates": [
+        {
+          "line": 69,
+          "type": "metrics",
+          "totalNanoAiu": 16408000.0,
+          "aiCreditsStatus": "complete"
+        }
+      ],
+      "sumCallNanoAiu": 16408000.0,
+      "sumCallNanoAiuByPhase": {}
+    },
+    "high-complex": {
+      "calls": [
+        {
+          "line": 28,
+          "type": "assistant.usage",
+          "id": "id1",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id2",
+          "logicalRequestId": "id3",
+          "serviceRequestId": "id4",
+          "inputTokens": 3349,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 3346,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id2",
+            "sourceSessionId": "id5",
+            "sequence": 1
+          },
+          "totalNanoAiu": 599270000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 58,
+          "type": "assistant.usage",
+          "id": "id8",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id9",
+          "logicalRequestId": "id10",
+          "serviceRequestId": "id11",
+          "inputTokens": 3382,
+          "outputTokens": 19,
+          "cacheReadTokens": 3346,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id9",
+            "sourceSessionId": "id5",
+            "sequence": 2
+          },
+          "totalNanoAiu": 42917000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 134,
+          "type": "assistant.usage",
+          "id": "id12",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id13",
+          "logicalRequestId": "id14",
+          "serviceRequestId": "id15",
+          "inputTokens": 3415,
+          "outputTokens": 839,
+          "cacheReadTokens": 3379,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id13",
+            "sourceSessionId": "id5",
+            "sequence": 3
+          },
+          "totalNanoAiu": 617148000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 151,
+          "type": "assistant.usage",
+          "id": "id17",
+          "model": "gpt-6-luna",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id18",
+          "providerCallId": "id19",
+          "serviceRequestId": "id20",
+          "inputTokens": 1881,
+          "outputTokens": 948,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 1878,
+          "availableToolCount": 0,
+          "accounting": {
+            "usageId": "id18",
+            "sourceSessionId": "id5",
+            "sequence": 4
+          },
+          "totalNanoAiu": 49633500.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id21",
+            "phaseKind": "judge",
+            "conversationScope": "review",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "judge",
+            "sourceModel": "gpt-6-luna"
+          }
+        },
+        {
+          "line": 172,
+          "type": "assistant.usage",
+          "id": "id23",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id24",
+          "providerCallId": "id25",
+          "logicalRequestId": "id26",
+          "serviceRequestId": "id27",
+          "inputTokens": 5886,
+          "outputTokens": 173,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 5882,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id24",
+            "sourceSessionId": "id5",
+            "sequence": 5
+          },
+          "totalNanoAiu": 2302020000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        },
+        {
+          "line": 200,
+          "type": "assistant.usage",
+          "id": "id29",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id30",
+          "providerCallId": "id31",
+          "logicalRequestId": "id32",
+          "serviceRequestId": "id33",
+          "inputTokens": 6066,
+          "outputTokens": 87,
+          "cacheReadTokens": 5882,
+          "cacheWriteTokens": 182,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id30",
+            "sourceSessionId": "id5",
+            "sequence": 6
+          },
+          "totalNanoAiu": 268408000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        },
+        {
+          "line": 239,
+          "type": "assistant.usage",
+          "id": "id34",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id35",
+          "providerCallId": "id36",
+          "logicalRequestId": "id37",
+          "serviceRequestId": "id38",
+          "inputTokens": 6160,
+          "outputTokens": 1066,
+          "cacheReadTokens": 6064,
+          "cacheWriteTokens": 94,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id35",
+            "sourceSessionId": "id5",
+            "sequence": 7
+          },
+          "totalNanoAiu": 1610756000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        }
+      ],
+      "aggregates": [
+        {
+          "line": 145,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id16",
+          "phaseId": "id7",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "role": "solver",
+          "model": "gpt-6.1-sol",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 3,
+            "totalNanoAiu": 1259335000.0
+          }
+        },
+        {
+          "line": 160,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id22",
+          "phaseId": "id21",
+          "phaseKind": "judge",
+          "conversationScope": "review",
+          "role": "judge",
+          "model": "gpt-6-luna",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 1,
+            "totalNanoAiu": 49633500.0
+          }
+        },
+        {
+          "line": 250,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id39",
+          "phaseId": "id28",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "role": "solver",
+          "model": "claude-opus-5.5",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 3,
+            "totalNanoAiu": 4181184000.0
+          }
+        },
+        {
+          "line": 265,
+          "type": "session.fusion_completed",
+          "id": "id40",
+          "pattern": "cascade",
+          "turnId": "id41",
+          "fusionId": "id6",
+          "commitId": "id42",
+          "finalSourcePhaseId": "id28",
+          "finalSourceModel": "claude-opus-5.5",
+          "requestCount": 7,
+          "phaseCount": 3,
+          "outcome": "completed",
+          "totalNanoAiu": 5490152500.0
+        },
+        {
+          "line": 270,
+          "type": "metrics",
+          "totalNanoAiu": 5490152500.0,
+          "aiCreditsStatus": "complete"
+        }
+      ],
+      "sumCallNanoAiu": 5490152500.0,
+      "sumCallNanoAiuByPhase": {
+        "id7": 1259335000.0,
+        "id21": 49633500.0,
+        "id28": 4181184000.0
+      }
+    },
+    "max-variant": {
+      "calls": [
+        {
+          "line": 28,
+          "type": "assistant.usage",
+          "id": "id1",
+          "model": "gpt-6.2-astra",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id2",
+          "logicalRequestId": "id3",
+          "serviceRequestId": "id4",
+          "inputTokens": 3747,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 3744,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id2",
+            "sourceSessionId": "id5",
+            "sequence": 1
+          },
+          "totalNanoAiu": 2675680000.0
+        },
+        {
+          "line": 57,
+          "type": "assistant.usage",
+          "id": "id6",
+          "model": "gpt-6.2-astra",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id7",
+          "logicalRequestId": "id8",
+          "serviceRequestId": "id9",
+          "inputTokens": 3780,
+          "outputTokens": 19,
+          "cacheReadTokens": 3744,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id7",
+            "sourceSessionId": "id5",
+            "sequence": 2
+          },
+          "totalNanoAiu": 182812000.0
+        },
+        {
+          "line": 85,
+          "type": "assistant.usage",
+          "id": "id10",
+          "model": "gpt-6.2-astra",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id11",
+          "logicalRequestId": "id12",
+          "serviceRequestId": "id13",
+          "inputTokens": 3813,
+          "outputTokens": 820,
+          "cacheReadTokens": 3777,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id11",
+            "sourceSessionId": "id5",
+            "sequence": 3
+          },
+          "totalNanoAiu": 2426536000.0
+        }
+      ],
+      "aggregates": [
+        {
+          "line": 98,
+          "type": "session.fusion_completed",
+          "id": "id14",
+          "pattern": "single",
+          "turnId": "id15",
+          "fusionId": "id16",
+          "commitId": "id17",
+          "finalSourcePhaseId": null,
+          "finalSourceModel": "gpt-6.2-astra",
+          "requestCount": 3,
+          "phaseCount": 0,
+          "outcome": "completed",
+          "totalNanoAiu": 5285028000.0
+        },
+        {
+          "line": 103,
+          "type": "metrics",
+          "totalNanoAiu": 5285028000.0,
+          "aiCreditsStatus": "complete"
+        }
+      ],
+      "sumCallNanoAiu": 5285028000.0,
+      "sumCallNanoAiuByPhase": {}
+    },
+    "high-variant": {
+      "calls": [
+        {
+          "line": 28,
+          "type": "assistant.usage",
+          "id": "id1",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id2",
+          "logicalRequestId": "id3",
+          "serviceRequestId": "id4",
+          "inputTokens": 3334,
+          "outputTokens": 19,
+          "cacheReadTokens": 1324,
+          "cacheWriteTokens": 2007,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id2",
+            "sourceSessionId": "id5",
+            "sequence": 1
+          },
+          "totalNanoAiu": 374213000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 58,
+          "type": "assistant.usage",
+          "id": "id8",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id9",
+          "logicalRequestId": "id10",
+          "serviceRequestId": "id11",
+          "inputTokens": 3367,
+          "outputTokens": 19,
+          "cacheReadTokens": 3331,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id9",
+            "sourceSessionId": "id5",
+            "sequence": 2
+          },
+          "totalNanoAiu": 42812000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 117,
+          "type": "assistant.usage",
+          "id": "id12",
+          "model": "gpt-6.1-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id13",
+          "logicalRequestId": "id14",
+          "serviceRequestId": "id15",
+          "inputTokens": 3400,
+          "outputTokens": 1024,
+          "cacheReadTokens": 3364,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id13",
+            "sourceSessionId": "id5",
+            "sequence": 3
+          },
+          "totalNanoAiu": 746543000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id7",
+            "phaseKind": "primary",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "gpt-6.1-sol"
+          }
+        },
+        {
+          "line": 134,
+          "type": "assistant.usage",
+          "id": "id17",
+          "model": "gpt-6-luna",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id18",
+          "providerCallId": "id19",
+          "serviceRequestId": "id20",
+          "inputTokens": 1846,
+          "outputTokens": 1448,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 1843,
+          "availableToolCount": 0,
+          "accounting": {
+            "usageId": "id18",
+            "sourceSessionId": "id5",
+            "sequence": 4
+          },
+          "totalNanoAiu": 66827250.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id21",
+            "phaseKind": "judge",
+            "conversationScope": "review",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "judge",
+            "sourceModel": "gpt-6-luna"
+          }
+        },
+        {
+          "line": 157,
+          "type": "assistant.usage",
+          "id": "id23",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id24",
+          "providerCallId": "id25",
+          "logicalRequestId": "id26",
+          "serviceRequestId": "id27",
+          "inputTokens": 5764,
+          "outputTokens": 133,
+          "cacheReadTokens": 1826,
+          "cacheWriteTokens": 3934,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id24",
+            "sourceSessionId": "id5",
+            "sequence": 5
+          },
+          "totalNanoAiu": 1589784000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        },
+        {
+          "line": 185,
+          "type": "assistant.usage",
+          "id": "id29",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id30",
+          "providerCallId": "id31",
+          "logicalRequestId": "id32",
+          "serviceRequestId": "id33",
+          "inputTokens": 5904,
+          "outputTokens": 87,
+          "cacheReadTokens": 5760,
+          "cacheWriteTokens": 142,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id30",
+            "sourceSessionId": "id5",
+            "sequence": 6
+          },
+          "totalNanoAiu": 252700000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        },
+        {
+          "line": 223,
+          "type": "assistant.usage",
+          "id": "id34",
+          "model": "claude-opus-5.5",
+          "aiCreditsStatus": "complete",
+          "cost": 15.0,
+          "apiCallId": "id35",
+          "providerCallId": "id36",
+          "logicalRequestId": "id37",
+          "serviceRequestId": "id38",
+          "inputTokens": 5998,
+          "outputTokens": 1388,
+          "cacheReadTokens": 5902,
+          "cacheWriteTokens": 94,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id35",
+            "sourceSessionId": "id5",
+            "sequence": 7
+          },
+          "totalNanoAiu": 2059288000.0,
+          "fusion": {
+            "fusionId": "id6",
+            "phaseId": "id28",
+            "phaseKind": "repair",
+            "conversationScope": "root",
+            "pattern": "cascade",
+            "policy": "standard",
+            "role": "solver",
+            "sourceModel": "claude-opus-5.5"
+          }
+        }
+      ],
+      "aggregates": [
+        {
+          "line": 128,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id16",
+          "phaseId": "id7",
+          "phaseKind": "primary",
+          "conversationScope": "root",
+          "role": "solver",
+          "model": "gpt-6.1-sol",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 3,
+            "totalNanoAiu": 1163568000.0
+          }
+        },
+        {
+          "line": 145,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id22",
+          "phaseId": "id21",
+          "phaseKind": "judge",
+          "conversationScope": "review",
+          "role": "judge",
+          "model": "gpt-6-luna",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 1,
+            "totalNanoAiu": 66827250.0
+          }
+        },
+        {
+          "line": 234,
+          "type": "assistant.fusion_phase_completed",
+          "id": "id39",
+          "phaseId": "id28",
+          "phaseKind": "repair",
+          "conversationScope": "root",
+          "role": "solver",
+          "model": "claude-opus-5.5",
+          "status": "succeeded",
+          "usage": {
+            "requestCount": 3,
+            "totalNanoAiu": 3901772000.0
+          }
+        },
+        {
+          "line": 249,
+          "type": "session.fusion_completed",
+          "id": "id40",
+          "pattern": "cascade",
+          "turnId": "id41",
+          "fusionId": "id6",
+          "commitId": "id42",
+          "finalSourcePhaseId": "id28",
+          "finalSourceModel": "claude-opus-5.5",
+          "requestCount": 7,
+          "phaseCount": 3,
+          "outcome": "completed",
+          "totalNanoAiu": 5132167250.0
+        },
+        {
+          "line": 254,
+          "type": "metrics",
+          "totalNanoAiu": 5132167250.0,
+          "aiCreditsStatus": "complete"
+        }
+      ],
+      "sumCallNanoAiu": 5132167250.0,
+      "sumCallNanoAiuByPhase": {
+        "id7": 1163568000.0,
+        "id21": 66827250.0,
+        "id28": 3901772000.0
+      }
+    },
+    "fixed-complex": {
+      "calls": [
+        {
+          "line": 31,
+          "type": "assistant.usage",
+          "id": "id1",
+          "model": "gpt-6.2-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id2",
+          "logicalRequestId": "id3",
+          "serviceRequestId": "id4",
+          "inputTokens": 3365,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 3362,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id2",
+            "sourceSessionId": "id5",
+            "sequence": 1
+          },
+          "totalNanoAiu": 860100000.0
+        },
+        {
+          "line": 70,
+          "type": "assistant.usage",
+          "id": "id6",
+          "model": "gpt-6.2-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id7",
+          "logicalRequestId": "id8",
+          "serviceRequestId": "id9",
+          "inputTokens": 3398,
+          "outputTokens": 19,
+          "cacheReadTokens": 3362,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id7",
+            "sourceSessionId": "id5",
+            "sequence": 2
+          },
+          "totalNanoAiu": 61470000.0
+        },
+        {
+          "line": 433,
+          "type": "assistant.usage",
+          "id": "id10",
+          "model": "gpt-6.2-sol",
+          "aiCreditsStatus": "complete",
+          "cost": 1.0,
+          "apiCallId": "id11",
+          "logicalRequestId": "id12",
+          "serviceRequestId": "id13",
+          "inputTokens": 3431,
+          "outputTokens": 530,
+          "cacheReadTokens": 3395,
+          "cacheWriteTokens": 33,
+          "availableToolCount": 1,
+          "accounting": {
+            "usageId": "id11",
+            "sourceSessionId": "id5",
+            "sequence": 3
+          },
+          "totalNanoAiu": 572800000.0
+        }
+      ],
+      "aggregates": [
+        {
+          "line": 449,
+          "type": "metrics",
+          "totalNanoAiu": 1494370000.0,
+          "aiCreditsStatus": "complete"
+        }
+      ],
+      "sumCallNanoAiu": 1494370000.0,
+      "sumCallNanoAiuByPhase": {}
+    }
+  }
+}

@@ -1,0 +1,932 @@
+{
+  "sdk": "2.0.9",
+  "model": "gpt-6.2-sol",
+  "runtime": "spawned stdio",
+  "mode": "empty",
+  "enableConfigDiscovery": false,
+  "auth": "explicit gh auth token (memory only)",
+  "importSchema": {
+    "assistantRequiresMessageId": true,
+    "reasoningField": false,
+    "eventTypes": [
+      "assistant.message",
+      "tool.execution_complete",
+      "tool.execution_start",
+      "user.message"
+    ]
+  },
+  "inferenceKeys": [
+    "allow_multiple_tool_calls",
+    "capabilities",
+    "context_tier",
+    "default_provider",
+    "enable_citations",
+    "models",
+    "providers",
+    "reasoning_effort",
+    "reasoning_summary"
+  ],
+  "probes": {
+    "parallel": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 142,
+          "outputTokens": 50,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_lookup",
+              "call": "id1"
+            },
+            {
+              "tool": "fixture_label",
+              "call": "id2"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id3",
+          "nestedToolCallId": "id1"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_lookup",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id4",
+          "nestedToolCallId": "id2"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_label",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id1",
+          "requestId": "id3",
+          "approved": true
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id2",
+          "requestId": "id4",
+          "approved": true
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id1",
+          "requestId": "id5",
+          "tool": "fixture_lookup",
+          "slot": 1,
+          "argumentKeysMatch": true
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id2",
+          "requestId": "id6",
+          "tool": "fixture_label",
+          "slot": 2,
+          "argumentKeysMatch": true
+        },
+        {
+          "hostReply": "result",
+          "requestId": "id6"
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id6"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id2",
+          "success": true
+        },
+        {
+          "hostReply": "result",
+          "requestId": "id5"
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id5"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id1",
+          "success": true
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 218,
+          "outputTokens": 27,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "assistantRequestSetMatches": true,
+      "initialEventOrder": [
+        "assistant.message",
+        "tool.execution_start",
+        "tool.execution_start",
+        "permission.requested",
+        "permission.requested",
+        "permission.completed",
+        "permission.completed",
+        "external_tool.requested",
+        "external_tool.requested"
+      ],
+      "paused": {
+        "seconds": 2,
+        "pending": 2,
+        "usage": 1,
+        "idle": 0,
+        "toolCompletions": 0
+      },
+      "afterPartialReply": {
+        "seconds": 2,
+        "calls": 1,
+        "pending": 1
+      },
+      "usageCount": 2,
+      "finalContainsBothResults": true,
+      "completionSuccess": [
+        true,
+        true
+      ]
+    },
+    "single": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 261,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_lookup",
+              "call": "id1"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id2",
+          "nestedToolCallId": "id1"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_lookup",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id1",
+          "requestId": "id2",
+          "approved": true
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id1",
+          "requestId": "id3",
+          "tool": "fixture_lookup",
+          "slot": 1,
+          "argumentKeysMatch": true
+        },
+        {
+          "hostReply": "error",
+          "requestId": "id3"
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id3"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id1",
+          "success": false
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 318,
+          "outputTokens": 20,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "assistantRequestSetMatches": true,
+      "initialEventOrder": [
+        "assistant.message",
+        "tool.execution_start",
+        "permission.requested",
+        "permission.completed",
+        "external_tool.requested"
+      ],
+      "paused": {
+        "seconds": 2,
+        "pending": 1,
+        "usage": 1,
+        "idle": 0,
+        "toolCompletions": 0
+      },
+      "usageCount": 2,
+      "finalContainsBothResults": false,
+      "completionSuccess": [
+        false
+      ]
+    },
+    "permission": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 142,
+          "outputTokens": 50,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_lookup",
+              "call": "id1"
+            },
+            {
+              "tool": "fixture_label",
+              "call": "id2"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id3",
+          "nestedToolCallId": "id1"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id4",
+          "nestedToolCallId": "id2"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_lookup",
+          "toolCallId": "id1"
+        },
+        {
+          "permissionCallback": "deny",
+          "tool": "fixture_label",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id1",
+          "requestId": "id3",
+          "approved": true
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id2",
+          "requestId": "id4",
+          "approved": false
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id1",
+          "requestId": "id5",
+          "tool": "fixture_lookup",
+          "slot": 1,
+          "argumentKeysMatch": true
+        },
+        {
+          "hostReply": "result",
+          "requestId": "id5"
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id2",
+          "success": false
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id5"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id1",
+          "success": true
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "assistantRequestedBoth": true,
+      "onlyAllowedDelivered": true
+    },
+    "missing_message_id": {
+      "timeline": [],
+      "rejected": true
+    },
+    "import_tool": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_lookup",
+              "call": "id1"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id1",
+          "success": true
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 148,
+          "outputTokens": 34,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_label",
+              "call": "id2"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id3",
+          "nestedToolCallId": "id2"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_label",
+          "toolCallId": "id2"
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id2",
+          "requestId": "id3",
+          "approved": true
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id2",
+          "requestId": "id4",
+          "tool": "fixture_label",
+          "slot": 2,
+          "argumentKeysMatch": true
+        },
+        {
+          "hostReply": "result",
+          "requestId": "id4"
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id4"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id2",
+          "success": true
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 196,
+          "outputTokens": 29,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "persistedImportedTypes": [
+        "user.message",
+        "assistant.message",
+        "tool.execution_start",
+        "tool.execution_complete"
+      ],
+      "callsBeforeEmptySend": 0,
+      "newUserMessages": 0,
+      "finalContainsBothResults": true
+    },
+    "import_summary": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 149,
+          "outputTokens": 19,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": [
+            {
+              "tool": "fixture_label",
+              "call": "id1"
+            }
+          ]
+        },
+        {
+          "event": "tool.execution_start",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "permission.requested",
+          "requestId": "id2",
+          "nestedToolCallId": "id1"
+        },
+        {
+          "permissionCallback": "approve",
+          "tool": "fixture_label",
+          "toolCallId": "id1"
+        },
+        {
+          "event": "permission.completed",
+          "toolCallId": "id1",
+          "requestId": "id2",
+          "approved": true
+        },
+        {
+          "event": "external_tool.requested",
+          "toolCallId": "id1",
+          "requestId": "id3",
+          "tool": "fixture_label",
+          "slot": 2,
+          "argumentKeysMatch": true
+        },
+        {
+          "hostReply": "result",
+          "requestId": "id3"
+        },
+        {
+          "event": "external_tool.completed",
+          "requestId": "id3"
+        },
+        {
+          "rpcSuccess": true
+        },
+        {
+          "event": "tool.execution_complete",
+          "toolCallId": "id1",
+          "success": true
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 182,
+          "outputTokens": 33,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "persistedImportedTypes": [
+        "user.message",
+        "assistant.message"
+      ],
+      "callsBeforeEmptySend": 0,
+      "newUserMessages": 0,
+      "finalContainsBothResults": true
+    },
+    "cache_live": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10875,
+          "outputTokens": 6,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 10872
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id1",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10922,
+          "outputTokens": 6,
+          "cacheReadTokens": 10872,
+          "cacheWriteTokens": 47
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id2",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10969,
+          "outputTokens": 6,
+          "cacheReadTokens": 10919,
+          "cacheWriteTokens": 47
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id3",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 11016,
+          "outputTokens": 6,
+          "cacheReadTokens": 10966,
+          "cacheWriteTokens": 47
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id4",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "samples": [
+        {
+          "inputTokens": 10875,
+          "outputTokens": 6,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 10872,
+          "_cacheDetailsReported": null
+        },
+        {
+          "inputTokens": 10922,
+          "outputTokens": 6,
+          "cacheReadTokens": 10872,
+          "cacheWriteTokens": 47,
+          "_cacheDetailsReported": null
+        },
+        {
+          "inputTokens": 10969,
+          "outputTokens": 6,
+          "cacheReadTokens": 10919,
+          "cacheWriteTokens": 47,
+          "_cacheDetailsReported": null
+        },
+        {
+          "inputTokens": 11016,
+          "outputTokens": 6,
+          "cacheReadTokens": 10966,
+          "cacheWriteTokens": 47,
+          "_cacheDetailsReported": null
+        }
+      ],
+      "systemOutputMarkersMatched": true
+    },
+    "cache_import_1": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10896,
+          "outputTokens": 6,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 10893
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id1",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "sample": {
+        "inputTokens": 10896,
+        "outputTokens": 6,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 10893,
+        "_cacheDetailsReported": null
+      },
+      "importedEvents": 2
+    },
+    "cache_import_2": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10917,
+          "outputTokens": 6,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 10914
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id1",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "sample": {
+        "inputTokens": 10917,
+        "outputTokens": 6,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 10914,
+        "_cacheDetailsReported": null
+      },
+      "importedEvents": 4
+    },
+    "cache_import_3": {
+      "timeline": [
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.message",
+          "toolRequests": []
+        },
+        {
+          "event": "user.message"
+        },
+        {
+          "event": "assistant.turn_start"
+        },
+        {
+          "event": "assistant.usage",
+          "inputTokens": 10938,
+          "outputTokens": 6,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 10935
+        },
+        {
+          "event": "assistant.message",
+          "requestId": "id1",
+          "toolRequests": []
+        },
+        {
+          "event": "assistant.turn_end"
+        },
+        {
+          "event": "session.idle"
+        }
+      ],
+      "sample": {
+        "inputTokens": 10938,
+        "outputTokens": 6,
+        "cacheReadTokens": 0,
+        "cacheWriteTokens": 10935,
+        "_cacheDetailsReported": null
+      },
+      "importedEvents": 6
+    }
+  },
+  "failedGroups": []
+}

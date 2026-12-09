@@ -1,0 +1,22 @@
+{
+  "source": "Redacted projection of a Hermes v0.23.2 subagent turn on copilot-sdk: the model bundled two deferred-tool entries in one tool_call bridge call, and Hermes split it before persisting the assistant turn (agent/tool_call_batches.py expand_local_tool_batches). Queries, profile names and result text are placeholders; IDs are shape patterns.",
+  "paused": {
+    "toolCallId": "id1",
+    "requestId": "id2",
+    "name": "tool_call",
+    "arguments": {
+      "calls": [
+        {"name": "session_search", "arguments": {"limit": 5, "query": "<query-1>", "role_filter": "tool", "sort": "newest"}},
+        {"name": "session_search", "arguments": {"limit": 5, "profile": "profile1", "query": "<query-2>", "role_filter": "user,assistant,tool", "sort": "newest"}}
+      ]
+    }
+  },
+  "persisted": [
+    {"id": "parent", "name": "tool_call", "entry": 0},
+    {"id": "^call_[0-9a-f]{12}$", "name": "tool_call", "entry": 1}
+  ],
+  "results": [
+    "{\"success\": true, \"results\": [\"<result-1>\"]}",
+    "{\"success\": true, \"results\": []}"
+  ]
+}

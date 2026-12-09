@@ -1,0 +1,14 @@
+name: copilot-sdk
+kind: model-provider
+version: 0.1.0
+description: >
+  GitHub Copilot model provider for Hermes built on the official Copilot SDK:
+  Copilot Fusion, an account-policy-aware model catalog, native Hermes tools,
+  and provider-reported AI-credit cost. On first use, the SDK may download its
+  pinned Copilot runtime from GitHub.
+author: Chris Romp
+homepage: https://github.com/ChrisRomp/hermes-copilot-sdk
+license: MIT
+requires_hermes: ">=0.23.2"
+python_dependencies:
+  - microsoft-copilot-sdk==2.0.9

@@ -1,0 +1,41 @@
+{
+  "quotaSnapshots": {
+    "chat": {
+      "entitlementRequests": 0,
+      "hasQuota": true,
+      "isUnlimitedEntitlement": true,
+      "overage": 0,
+      "overageAllowedWithExhaustedQuota": false,
+      "overageEntitlement": 0,
+      "remainingPercentage": 100,
+      "tokenBasedBilling": true,
+      "usageAllowedWithExhaustedQuota": false,
+      "usedRequests": 1111
+    },
+    "completions": {
+      "entitlementRequests": 0,
+      "hasQuota": true,
+      "isUnlimitedEntitlement": true,
+      "overage": 0,
+      "overageAllowedWithExhaustedQuota": false,
+      "overageEntitlement": 0,
+      "remainingPercentage": 100,
+      "tokenBasedBilling": true,
+      "usageAllowedWithExhaustedQuota": false,
+      "usedRequests": 2222
+    },
+    "premium_interactions": {
+      "entitlementRequests": 0,
+      "hasQuota": true,
+      "isUnlimitedEntitlement": true,
+      "overage": 0,
+      "overageAllowedWithExhaustedQuota": true,
+      "overageEntitlement": 0,
+      "remainingPercentage": 100,
+      "resetDate": "2099-01-01T00:00:00.000Z",
+      "tokenBasedBilling": true,
+      "usageAllowedWithExhaustedQuota": true,
+      "usedRequests": 3333
+    }
+  }
+}
