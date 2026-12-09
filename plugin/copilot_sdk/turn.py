@@ -32,6 +32,17 @@ class Pending:
                 "function": {"name": self.name, "arguments": self.arguments}}
 
 
+def shape(row):
+    """A tool-request row's ``(name, canonical arguments)``."""
+    try:
+        args = arguments(row.get("arguments"))
+    except CopilotError:
+        # Never a handed-back request's (those were validated); only the
+        # same raw declaration matches it again.
+        args = ("unparsed", repr(row.get("arguments")))
+    return row.get("name"), args
+
+
 class AssistantMessage(ChatCompletionMessage):
     reasoning_content: str | None = None
 
@@ -56,6 +67,11 @@ class Turn:
         # Calls the runtime denied or ran itself in an earlier round of this
         # turn, as (ID, name, arguments): a replay of one is not a new call.
         self.settled = set()
+        # Every (name, arguments) each tool-call ID was declared with this
+        # turn. An ID declared as two different calls is contradictory, and
+        # the turn fails closed rather than end in an empty stop (finish).
+        self.declared = {}
+        self.conflicted = set()
         self.declarations = {}
         self.failed = set()
         self.native = set()
@@ -64,7 +80,8 @@ class Turn:
         self.begin_round()
 
     def begin_round(self):
-        self.settled.update(self.identity(cid) for cid in self.failed | self.native if cid in self.declarations)
+        self.settled.update(self.identity(cid) for cid in self.failed | self.native
+                            if cid in self.declarations and cid not in self.conflicted)
         self.meter = Meter()
         self.declarations = {}
         self.live = {}
@@ -95,7 +112,10 @@ class Turn:
             fusion = data.get("fusion") or {}
             if not fusion.get("commitId") and fusion.get("conversationScope") != "review":
                 for request in data.get("toolRequests") or ():
-                    self.declarations.setdefault(identifier(request.get("toolCallId")), data)
+                    cid = identifier(request.get("toolCallId"))
+                    self.declarations.setdefault(cid, data)
+                    if self.declared.setdefault(cid, shape(request)) != shape(request):
+                        self.conflicted.add(cid)
         elif kind == "tool.execution_complete" and call_id not in self.live:
             # No external request: a failed Hermes call, or a call the runtime ran
             # itself. Either way it is settled and never becomes a Hermes tool call.
@@ -145,13 +165,7 @@ class Turn:
         """A call declared this round, as ``(ID, name, arguments)``."""
         row = next((r for r in self.declarations[cid].get("toolRequests") or ()
                     if identifier(r.get("toolCallId")) == cid), {})
-        try:
-            args = arguments(row.get("arguments"))
-        except CopilotError:
-            # Never a handed-back request's (those were validated); only
-            # the same raw declaration matches it again.
-            args = ("unparsed", repr(row.get("arguments")))
-        return cid, row.get("name"), args
+        return cid, *shape(row)
 
     def unresolved(self):
         """Tool calls declared this round that are neither live, handed back
@@ -177,6 +191,10 @@ class Turn:
         if not batch and not content:
             if not (self.no_answer or self.ledger or self.after_tools):
                 raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+            if self.conflicted:
+                # One ID declared as different calls: whichever the bookkeeping
+                # kept, an empty stop could drop the other.
+                raise handback_failed("SDK declared one tool call ID as different calls")
             if self.unresolved():
                 # A call declared this round that was never handed back nor
                 # settled by the runtime: an empty stop would silently drop it.

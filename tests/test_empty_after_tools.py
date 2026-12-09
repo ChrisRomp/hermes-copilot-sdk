@@ -252,8 +252,8 @@ async def test_a_continuation_that_declares_a_call_it_never_requests_is_an_error
 ], ids=["arguments", "name"])
 async def test_a_reused_call_id_with_a_changed_declaration_is_not_a_replay(name, changed):
     # The handed-back call's ID, declared again with other arguments or another
-    # tool: a new call the SDK never resolved, never dropped as a replay.
-    with pytest.raises(CopilotError, match="did not resolve its declared tool calls") as caught:
+    # tool: one ID as two calls, never dropped as a replay.
+    with pytest.raises(CopilotError, match="declared one tool call ID as different calls") as caught:
         await _empty_stop(name, ending=_ending(name, *changed))
     assert caught.value.code == "copilot_tool_state_lost"
 
@@ -303,7 +303,7 @@ async def test_a_replayed_mixed_batch_keeps_its_runtime_settled_sibling_settled(
 @pytest.mark.parametrize("name", SETTINGS)
 @pytest.mark.parametrize("sibling", ["denied", "completed"])
 async def test_a_settled_siblings_id_with_a_changed_declaration_is_not_a_replay(name, sibling):
-    with pytest.raises(CopilotError, match="did not resolve its declared tool calls"):
+    with pytest.raises(CopilotError, match="declared one tool call ID as different calls"):
         await _mixed_empty_stop(name, sibling, _replay(id2_slot=3))
 
 
@@ -325,3 +325,73 @@ def test_a_settled_sibling_with_unparsable_arguments_never_breaks_the_hand_back(
     turn.begin_round()
     turn.observe(declare("other"))
     assert turn.unresolved() == ["x1"]
+    assert turn.conflicted == {"x1"}
+
+
+# A tool-call ID declared with more than one (name, arguments) identity in a
+# turn is contradictory: the turn fails closed instead of ending in an empty
+# stop that could drop one of them. Exact replays stay accepted.
+def _declare(*rows):
+    return event("assistant.message", content="", toolRequests=[
+        {"toolCallId": cid, "name": "fixture_lookup", "arguments": args} for cid, args in rows])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("rows", [
+    [_declare(("id1", {"slot": 1})), _declare(("id1", {"slot": 2}))],
+    [_declare(("id1", {"slot": 1}), ("id1", {"slot": 2}))],
+    [_declare(("id9", {"slot": 2}), ("id9", {"slot": 3})),
+     event("tool.execution_complete", toolCallId="id9", success=True)],
+    [_declare(("id9", {"slot": 2})), event("tool.execution_complete", toolCallId="id9", success=True),
+     _declare(("id9", {"slot": 3}))],
+    [_declare(("id9", {"slot": 2})), event("tool.execution_complete", toolCallId="id9", success=False),
+     _declare(("id9", {"slot": 2})), _declare(("id9", {"slot": 3}))],
+], ids=["replay-then-conflict", "conflict-in-one-message", "conflict-in-one-message-then-completion",
+        "completion-then-conflict", "denial-replay-then-conflict"])
+async def test_a_call_id_declared_with_two_identities_fails_closed(name, rows):
+    with pytest.raises(CopilotError, match="declared one tool call ID as different calls") as caught:
+        await _empty_stop(name, ending=_ending(name, *rows))
+    assert caught.value.code == "copilot_tool_state_lost" and caught.value.terminal
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("sibling", ["denied", "completed"])
+async def test_a_settled_siblings_replay_then_conflict_fails_closed(name, sibling):
+    # The earlier round's settled identity never masks a later conflicting
+    # declaration of the same ID, even after an exact replay this round.
+    with pytest.raises(CopilotError, match="declared one tool call ID as different calls"):
+        await _mixed_empty_stop(name, sibling, _replay(), _replay(id2_slot=3))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", SETTINGS)
+@pytest.mark.parametrize("rows", [
+    [_declare(("id1", {"slot": 1}), ("id1", {"slot": 1}))],
+    [_declare(("id1", {"slot": 1})), _declare(("id1", '{"slot": 1}'))],
+    [_declare(("id9", {"slot": 2, "b": 1})), event("tool.execution_complete", toolCallId="id9", success=True),
+     _declare(("id9", '{"b": 1, "slot": 2}'))],
+], ids=["duplicate-in-one-message", "string-arguments", "completion-then-replay"])
+async def test_exact_replays_of_a_call_id_are_still_accepted(name, rows):
+    reg, wire, stop, *_ = await _empty_stop(name, ending=_ending(name, *rows))
+    choice = stop.choices[0]
+    assert choice.finish_reason == "stop" and choice.message.content == "" and not choice.message.tool_calls
+    assert len(wire.replies) == 1 and _kept_nothing(reg)
+
+
+def test_a_conflicting_redeclaration_never_enters_the_settled_identities():
+    # The runtime settled x1 as one call; a conflicting redeclaration of x1 in
+    # the same round poisons the turn, so no later round can replay either.
+    from copilot_sdk.turn import Turn
+
+    turn = Turn(("fixture_lookup",), after_tools=True)
+    turn.observe({"type": "assistant.message", "data": _declare(("x1", {"slot": 1}))["data"]})
+    turn.observe({"type": "tool.execution_complete", "data": {"toolCallId": "x1", "success": True}})
+    turn.observe({"type": "assistant.message", "data": _declare(("x1", {"slot": 2}))["data"]})
+    turn.begin_round()
+    assert turn.settled == set()
+    turn.observe({"type": "assistant.message", "data": _declare(("x1", {"slot": 1}))["data"]})
+    with pytest.raises(CopilotError, match="declared one tool call ID as different calls"):
+        turn.finish("m", idle=True)
+
