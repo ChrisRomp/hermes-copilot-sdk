@@ -715,7 +715,7 @@ class Registry:
                                   seen_requests=state.seen_requests, billed=state.billed,
                                   awaiting_route=routed and not state.auto_resolved,
                                   auto_resolved=is_fusion and state.auto_resolved,
-                                  display_names=display_names)
+                                  display_names=display_names, after_tools=continuation)
                 state.turn_input = list(incoming)
             turn = state.turn
             assert turn is not None
@@ -1239,9 +1239,13 @@ _EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
 def _settled_round(state):
     """The tool round a Fusion turn accepted before ending with an empty stop
     (declaration and results), while that state is live, else None. Hermes
-    may nudge and resend it; it is still that turn."""
+    may nudge and resend it; it is still that turn. Only Fusion's staged or
+    routing no-answer ending keeps its round: any other empty stop after a
+    tool round (a fixed model, Fusion Single) keeps nothing, and a retry of it
+    is handled statelessly."""
     if (state is None or state.pending or state.dirty or len(state.known) < 3
-            or state.config.model[0] != "fusion" or state.known[-1] != {"role": "assistant", "content": ""}):
+            or state.config.model[0] != "fusion" or state.known[-1] != {"role": "assistant", "content": ""}
+            or state.turn is None or not state.turn.no_answer):
         return None
     # Walk back from the empty stop to the declaration for the accepted batch.
     start = len(state.known) - 2

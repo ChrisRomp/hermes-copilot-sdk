@@ -38,8 +38,13 @@ class AssistantMessage(ChatCompletionMessage):
 
 class Turn:
     def __init__(self, names=(), generation=0, *, seen_requests=None, billed=None, awaiting_route=False,
-                 auto_resolved=False, display_names=None):
+                 auto_resolved=False, display_names=None, after_tools=False):
         self.names = frozenset(names)
+        # A continuation over imported tool results (Hermes's nudged retry, a
+        # rebuild after a pause): its turn is already past a tool round.
+        self.after_tools = after_tools
+        # The last round ended with Fusion's documented no-answer stop.
+        self.no_answer = False
         self.generation = generation
         self.error = None
         self.output = Output(awaiting_route, auto_resolved=auto_resolved)
@@ -137,12 +142,17 @@ class Turn:
             raise handback_failed("SDK did not resolve its live tool batch")
         tool_text = (Output.answer_text(self.declarations[batch[0].call_id]) or None) if batch else None
         content, reasoning = self.output.answer(tool_text, has_tools=bool(batch), emit=self.emit)
-        if not batch and content == '' and self.output.mode in {'staged', 'routing'}:
-            pass  # documented Fusion no-answer ending: an empty stop message
-        elif not batch and not content:
-            if self.ledger:
-                raise handback_failed("SDK went idle after tools without a final answer")
-            raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+        # The documented Fusion no-answer ending: an empty stop message, the
+        # only one whose round the registry keeps for a retry (_settled_round).
+        self.no_answer = not batch and content == '' and self.output.mode in {'staged', 'routing'}
+        if not batch and not content:
+            if not (self.no_answer or self.ledger or self.after_tools):
+                raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+            if not self.no_answer:
+                # A model may end a tool round with no text (a reaction can be
+                # the reply): an empty stop, for Hermes's own empty-response handling.
+                log.info("Copilot SDK: the turn settled with no text after a tool round; returning an empty stop")
+            content = ''
         message = AssistantMessage(role="assistant", content=content, reasoning_content=reasoning,
                                         tool_calls=[r.function_call() for r in batch] if batch else None)
         usage = self.meter.finish(root_tokens=self.output.root_tokens, pattern=self.output.pattern,
