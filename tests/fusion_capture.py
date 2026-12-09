@@ -117,6 +117,12 @@ def collapse(rows):
 
 
 def scrub_check(rows, secrets):
-    """Return the secrets (raw IDs, markers, text) that appear anywhere in *rows*."""
-    blob = json.dumps(rows)
-    return [s for s in secrets if s and s in blob]
+    """Return the secrets (raw IDs, markers, text) that appear anywhere in *rows*.
+
+    Rows are saved as JSON, where a quote, newline, backslash or non-ASCII
+    character is escaped, so each secret is searched for both raw and in the
+    escaped forms ``json.dumps`` gives it (ASCII-only, as saved, and UTF-8).
+    """
+    blobs = (json.dumps(rows), json.dumps(rows, ensure_ascii=False))
+    return [s for s in secrets if s and any(
+        form in blob for blob in blobs for form in {s, json.dumps(s)[1:-1], json.dumps(s, ensure_ascii=False)[1:-1]})]

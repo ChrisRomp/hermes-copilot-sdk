@@ -163,6 +163,24 @@ def test_projector_redacts_content_ids_and_paths():
     assert scrub_check([{"x": "ghu_fixture_native"}], secrets) == ["ghu_fixture_native"]
 
 
+# Rows are saved as JSON, so a secret with a quote, newline, backslash or
+# non-ASCII character appears escaped there; the guard must still find it.
+@pytest.mark.parametrize("secret", [
+    pytest.param('say "fixture secret" twice', id="quote"),
+    pytest.param("fixture secret\nsecond line", id="newline"),
+    pytest.param("fixture\tsecret", id="tab"),
+    pytest.param("C:\\fixture\\secret", id="backslash"),
+    pytest.param("fixture secret café", id="non-ascii"),
+    pytest.param("fixture secret 😀", id="astral"),
+])
+def test_scrub_check_finds_secrets_that_json_escapes(secret):
+    rows = [{"type": "x", "note": "prefix " + secret + " suffix"}]
+    saved = "".join(json.dumps(row, sort_keys=True) + "\n" for row in rows)  # as _write_capture saves them
+    assert secret not in saved  # only the escaped form is there, which a raw search misses
+    assert scrub_check(rows, [secret]) == [secret]
+    assert scrub_check([{"type": "x"}], [secret]) == []
+
+
 def test_collapse_merges_delta_runs_only():
     rows = [{"type": "assistant.message_delta", "messageId": "id1", "deltaLength": 3},
             {"type": "assistant.message_delta", "messageId": "id1", "deltaLength": 4},
