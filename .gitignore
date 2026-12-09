@@ -1,0 +1,15 @@
+.devhome/
+.venv/
+venv/
+.DS_Store
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+auth.json
+
+# Local private deny/allow patterns for scripts/check-public-tree.sh. Never commit.
+.scrub-local.txt
+
+# Internal notes, plans, QA logs, spikes and research. Never commit.
+.internal/
