@@ -1,0 +1,1287 @@
+"""Runtime-generation-local Hermes session state. All mutations are on the SDK loop."""
+import asyncio
+from dataclasses import dataclass, field
+import json
+import logging
+from time import monotonic
+
+from . import copies
+from .errors import (TIMEOUT_CODES, CopilotError, DeletedCancelled, HeldCancelled, PendingRejected, SessionDeleted,
+                     SessionHeld, handback_failed, handback_timeout, map_error, pause_waiting, session_held,
+                     session_limit, timeout_detail)
+from .reconcile import (Action, Decision, arguments, binary_results, blobs, canonical, json_text, reconcile,
+                        same_history, tool_reply)
+from .redact import describe
+from .turn import Turn
+
+log = logging.getLogger(__name__)
+
+# Stale-session pruning (docs/DESIGN.md#what-is-stored-on-disk): at most this
+# often, sessions untouched for this many days, never one the registry holds.
+_PRUNE_EVERY = 3600
+_PRUNE_DAYS = 1
+
+# Outer guard on admitting a request while its Hermes session's evicted SDK
+# handle is still being dropped. drop_session bounds every step itself (abort
+# 4 s, root-idle settle 10 s, disconnect and delete 4 s each; see
+# docs/DESIGN.md#cancellation-contract), so this only stops a stuck cleanup
+# from holding the request forever: past it the request fails closed.
+_CLEANUP_WAIT = 45
+
+# A cancelled waiting pause whose persisted session another runtime process
+# held when cancellation tried to delete it stays as it is; the watchdog asks
+# again at most this often (its session's next request asks at once).
+_HELD_RECHECK = 30
+
+
+def interrupted(ticket):
+    from tools.interrupt import is_thread_interrupted
+
+    return ticket is not None and (ticket.cancelled.is_set() or is_thread_interrupted(ticket.owner_tid))
+
+
+@dataclass(frozen=True)
+class Config:
+    fingerprint: tuple
+    model: tuple
+    system: str
+    tools: str
+    effort: str | None
+    parallel: bool
+
+
+@dataclass
+class Live:
+    """One Hermes session's live SDK state.
+
+    While ``pending`` is non-empty this is a pause waiting on Hermes's tool
+    results: the record a hand-back must match (``config``, ``known``,
+    ``pending``, ``generation``, ``ticket``) plus the SDK handle that takes
+    the results. The runtime never expires such a pause, so neither does the
+    registry (docs/DESIGN.md#tool-hand-back).
+
+    ``suspended``: the runtime that held the pause is gone, but the session is
+    persisted in the manager's home. ``handle`` is ``(session_id, None)``; the
+    hand-back resumes it before anything else (``Registry._resume``).
+
+    ``origins``: the request that opened this Hermes turn, as each request of
+    the turn carried it (its history through the turn's user message). A
+    continuation rebuilt on rewritten history (compression, a split bundled
+    call, a fallback model) carries them over, so a retry of the original
+    request is still recognised while the turn waits (``_repeats_pause``).
+
+    ``abandoned``: the pause is being abandoned (superseded, refused,
+    cancelled, invalidated, lost) and an abort or disconnect may already have
+    reached its session, but the runtime hasn't confirmed the session's
+    deletion. It is kept only as a hold: its session ID (``handle`` is
+    ``(session_id, None)``) and batch stay protected, it is never resumed or
+    handed back, and every request of its Hermes session, the interrupt
+    watcher and the next runtime generation retry the deletion first
+    (``Registry._drop_pause``).
+
+    ``closing``: the cleanup task discarding this state (``Registry.discard``),
+    until it ends. It alone decides the state meanwhile, even once the request
+    that started it was cancelled: nothing else retries, restores or replaces it."""
+    config: Config
+    handle: object = None
+    known: list = field(default_factory=list)
+    pending: dict = field(default_factory=dict)
+    generation: int = 0
+    turn: Turn | None = None
+    seen_requests: set = field(default_factory=set)
+    billed: set = field(default_factory=set)
+    turn_input: list = field(default_factory=list)
+    dirty: bool = False
+    busy: bool = True
+    touched: float = field(default_factory=monotonic)
+    ticket: object = None
+    previous: "Live | None" = None
+    auto_resolved: bool = False
+    suspended: bool = False
+    key: object = None
+    origins: tuple = ()
+    held_at: float = float("-inf")
+    abandoned: bool = False
+    closing: object = field(default=None, compare=False, repr=False)
+
+
+def _forget(state):
+    """Clear *state*'s handle and recorded batch: the only place either is
+    dropped (tests/test_confirmed_deletion.py checks this). A recorded pause
+    comes here only once the runtime confirmed its session's deletion
+    (Registry._drop_pause), or at shutdown; an idle state any time."""
+    state.dirty = True
+    state.handle = None
+    state.pending.clear()
+    state.suspended = False
+    state.abandoned = False
+
+
+class Registry:
+    # At most `limit` SDK sessions. An idle session (no pause waiting on
+    # Hermes) is dropped after `ttl` or to make room (LRU). A pause waiting
+    # on Hermes's tool results is never dropped for age or room: only its
+    # hand-back, a superseding request, cancellation or shutdown ends it. If
+    # every slot holds a pause or a running turn, a new Hermes session gets a
+    # retryable error (errors.session_limit).
+    def __init__(self, adapter, *, ttl=1800, limit=64):
+        self.adapter = adapter
+        self.sessions = {}
+        self.ttl = ttl
+        self.limit = limit
+        self._collection = None
+        self._stops = {}
+        self._retired = set()
+        # Per Hermes session: the request being admitted or run, and the
+        # cleanup tasks of SDK handles being dropped, which a replacement
+        # must wait for (the session stays held until they end).
+        self._owners = {}
+        self._closing = {}
+        # Per Hermes session: the tool round a Fusion turn accepted before an
+        # empty stop, the credential fingerprint it ran under, and the turn's
+        # origins. It decides Hermes's nudged retry of that round and outlives
+        # the SDK session (collected, or dropped by a refusal) until the next
+        # request of the session is sent, so neither memory pressure nor a
+        # refusal turns the retry stateless (past the grant gate).
+        self._ledgers = {}
+        # Session IDs a dead runtime generation left in the shared home with
+        # nothing to resume them; deleted once a live runtime can do it.
+        # Shared (one set object) with the registries it adopted from.
+        self._orphans = set()
+        # Persisted session IDs left in place because another runtime process
+        # held them (or the check failed, or the runtime didn't confirm their
+        # deletion): never pruned by this registry.
+        self._held = set()
+        self._pruned_at = float("-inf")
+
+    def check_interrupts(self):
+        for key, state in self.sessions.items():
+            # A cancelled pause, or an abandoned one whose deletion the
+            # runtime hasn't confirmed yet: (re)try its deletion.
+            if (not state.busy and state.pending and key not in self._stops and state.closing is None
+                    and (interrupted(state.ticket) or state.abandoned)
+                    and monotonic() - state.held_at >= _HELD_RECHECK):
+                task = asyncio.create_task(self.invalidate(key, ticket=state.ticket))
+                self._stops[key] = task
+                task.add_done_callback(lambda _, key=key: self._stops.pop(key, None))
+
+    def schedule_collection(self):
+        if self._collection is None or self._collection.done():
+            self._collection = asyncio.create_task(self._maintain())
+
+    async def _maintain(self):
+        await self.collect()
+        if self._orphans or monotonic() - self._pruned_at >= _PRUNE_EVERY:
+            await self.cleanup()
+
+    def _background(self, coroutine):
+        task = asyncio.create_task(coroutine)
+        self._retired.add(task)
+        task.add_done_callback(self._retired.discard)
+
+    def adopt(self, old):
+        """Take over a dead runtime generation's registry (same home; see
+        runtime.RuntimeManager._get_adapter). Its waiting tool pauses become
+        suspended: the hand-back resumes them in this runtime. A recorded
+        pause it can't resume (cancelled, discarded, running or already
+        abandoned) is kept too, as abandoned, until this runtime confirms its
+        session's deletion. Everything else it held is deleted from the home."""
+        old._orphans |= self._orphans
+        self._orphans = old._orphans
+        self._held |= old._held
+        for key, ledger in old._ledgers.items():
+            # Decision records, not SDK state: they carry over as they are.
+            self._ledgers.setdefault(key, ledger)
+        old._ledgers.clear()
+        for key, state in list(old.sessions.items()):
+            previous, state.previous = state.previous, None
+            if previous is not None:
+                # An idle handle (a superseded tier's): nothing to resume.
+                if previous.handle is not None:
+                    self._orphans.add(previous.handle[0])
+                _forget(previous)
+            if not (state.pending and state.handle is not None) or key in self.sessions:
+                if state.handle is not None:
+                    self._orphans.add(state.handle[0])
+                _forget(state)
+                continue
+            # A recorded pause: its session ID and batch are kept until it is
+            # resumed here or this runtime confirms its session's deletion.
+            state.key = key
+            if _resumable(state):
+                state.handle, state.suspended, state.busy = (state.handle[0], None), True, False
+                log.info("Copilot SDK: the runtime under a tool pause was replaced; the pause waits for its "
+                         "hand-back to resume session %s", state.handle[0])
+            else:
+                # Cancelled, discarded or running when its runtime died (or
+                # already abandoned): never resumed. A request still running
+                # on the dead runtime keeps owning it (busy) until it ends.
+                state.handle, state.suspended, state.abandoned = (state.handle[0], None), True, True
+                log.info("Copilot SDK: the runtime under an abandoned tool pause was replaced; session %s is "
+                         "kept until its deletion is confirmed", state.handle[0])
+            self.sessions[key] = state
+        old.sessions.clear()
+        self._background(self.cleanup())
+
+    async def cleanup(self):
+        """Delete orphaned sessions and abandoned pauses, then prune stale ones."""
+        while self._orphans and self.adapter.alive:
+            sid = self._orphans.pop()
+            # A session no runtime holds: delete only (quiet; prune is the
+            # backstop). One another runtime process holds stays untouched.
+            if await self.adapter.drop_session((sid, None), abort=False) is False:
+                self._held.add(sid)
+        for key, state in list(self.sessions.items()):
+            if (state.abandoned and not state.busy and key not in self._owners and state.closing is None
+                    and self.adapter.alive):
+                # Kept, as it is, while its deletion still isn't confirmed.
+                await self.invalidate(key)
+        await self.prune()
+
+    def protected(self):
+        """Every session ID the registry or the runtime may still use."""
+        sids = set(self.adapter.attached_sessions()) | self._held
+        for state in self.sessions.values():
+            for live in (state, state.previous):
+                if live is not None and live.handle is not None:
+                    sids.add(live.handle[0])
+        return sids
+
+    async def prune(self):
+        """Ask the runtime to delete sessions untouched for _PRUNE_DAYS, never
+        one this registry holds (a waiting pause above all). A dry run must
+        list none of those before anything is deleted."""
+        self._pruned_at = monotonic()
+        if not self.adapter.alive:
+            return
+        try:
+            candidates = await self.adapter.prune(older_than_days=_PRUNE_DAYS, exclude=sorted(self.protected()),
+                                                  dry_run=True)
+            if set(candidates) & self.protected():
+                log.warning("Copilot SDK prune would include a session in use; skipped")
+                return
+            if candidates:
+                deleted = await self.adapter.prune(older_than_days=_PRUNE_DAYS, exclude=sorted(self.protected()),
+                                                   dry_run=False)
+                log.info("Copilot SDK pruned %d stale session(s)", len(deleted))
+        except Exception as exc:
+            log.info("Copilot SDK could not prune stale sessions (%s)", type(exc).__name__)
+            log.debug("Copilot SDK prune failure: %s", describe(exc, 500))
+
+    async def _close(self, key, state):
+        """Drop an evicted handle (discard runs the cleanup in its own task)."""
+        await self.discard(state, abort=bool(state.pending))
+
+    def held(self):
+        """The Hermes session keys this registry holds: a request admitted or
+        running, a pause waiting (live or suspended), cleanup still settling,
+        a Fusion empty-stop ledger. Other loaded copies of the plugin read it
+        (copies.held) from their own threads, so it only takes snapshots."""
+        keys = set(self._owners) | set(self._closing) | set(self._ledgers)
+        keys.update(key for key, state in list(self.sessions.items()) if state.busy or state.pending)
+        return keys
+
+    def _admit(self, key):
+        """Admit a request for *key*, before any await or SDK call: never
+        while another loaded copy of the plugin holds that Hermes session
+        (copies.py). Nothing here or there is touched; the request fails with
+        the retryable session_held, and a gateway restart finishes the upgrade."""
+        with copies.admission():
+            if copies.held_elsewhere(key):
+                log.warning("Copilot SDK: another loaded copy of the plugin holds this Hermes session; the "
+                            "request was not sent (restart the gateway to finish upgrading the plugin)")
+                raise session_held()
+            owner = self._owners[key] = object()
+        return owner
+
+    async def _settled(self, key, ticket):
+        """Admit a request only once its session's evicted handle was dropped:
+        aborted and settled within drop_session's own bounds, guarded by
+        _CLEANUP_WAIT. A replacement must never open or send beside the old
+        handle."""
+        while tasks := self._closing.get(key):
+            _, pending = await asyncio.wait(set(tasks), timeout=_CLEANUP_WAIT)
+            if pending:
+                raise handback_failed("the previous SDK session is still closing")
+        if interrupted(ticket):
+            raise asyncio.CancelledError
+
+    async def discard(self, state, *, abort=True, keep_held=True, restore=None):
+        """Abort (if asked), disconnect and delete *state*'s SDK handles. The
+        cleanup runs in its own task: a caller cancelled meanwhile (a
+        superseded or cancelled request, a collector) can't cut it short, the
+        session's next request waits for it (_settled), and the session stays
+        held (held) until it ends.
+
+        A recorded pause is dropped only once the runtime confirms its
+        session's deletion (_drop_pause); otherwise it is kept, its session ID
+        and batch protected, and SessionHeld is raised. At shutdown
+        (*keep_held* false) it is dropped locally and its session left in
+        place.
+
+        *restore* is ``(key, previous)``: a Fusion tier's prior confirmed state
+        to put back in *state*'s place, by the cleanup task itself and only
+        once *state* holds nothing (_restore)."""
+        coroutine = self._discard(state, abort=abort, keep_held=keep_held)
+        if restore is not None:
+            coroutine = self._discard_then_restore(coroutine, state, *restore)
+        task = state.closing = asyncio.create_task(coroutine)
+        key = state.key
+        if key is not None:
+            self._closing.setdefault(key, set()).add(task)
+
+        def closed(task):
+            if state.closing is task:
+                state.closing = None
+            tasks = self._closing.get(key)
+            if tasks is not None:
+                tasks.discard(task)
+                if not tasks:
+                    del self._closing[key]
+            if not task.cancelled():
+                task.exception()  # the caller that awaited it may itself have been cancelled
+
+        task.add_done_callback(closed)
+        await asyncio.shield(task)
+
+    async def _discard(self, state, *, abort=True, keep_held=True):
+        if keep_held and state.pending and state.handle is not None:
+            await self._drop_pause(state, abort=abort)
+            handle = None
+        else:
+            handle = state.handle
+            _forget(state)
+        previous, state.previous = state.previous, None
+        if handle is not None:
+            # An idle handle (or, at shutdown, a pause): a suspended handle
+            # has no session object, so this deletes the persisted session,
+            # quietly, unless another runtime process holds it.
+            if await self.adapter.drop_session(handle, abort=abort) is False:
+                self._held.add(handle[0])
+            if not self.adapter.alive:
+                # No runtime to delete it now; the next generation does.
+                self._orphans.add(handle[0])
+        if previous is not None:
+            await self._discard(previous, abort=False)
+
+    async def _drop_pause(self, state, *, abort):
+        """Abandon a recorded pause: the one rule every path follows. Only a
+        deletion the runtime confirms clears its handle and batch (_forget)
+        and lets a replacement run. Anything else (another runtime process
+        holds it, the in-use check or the delete fails, is refused or times
+        out, the runtime is gone, or this cleanup is cut short) keeps the
+        pause with its session ID and full batch, protected from collection
+        and pruning, and raises SessionHeld.
+
+        An attached handle is marked abandoned before anything reaches it:
+        once aborted or disconnected it is never delivered to or resumed, only
+        deleted (retried by its session's next request, the interrupt watcher
+        and the next runtime generation; docs/DESIGN.md#cancellation-contract).
+        A suspended pause nothing was sent to stays resumable."""
+        sid, session = state.handle[0], state.handle[1]
+        if session is None:
+            confirmed = await self.adapter.drop_session(state.handle, abort=False)
+        else:
+            state.abandoned = True
+            try:
+                confirmed = await self.adapter.drop_session(state.handle, abort=abort, confirm=True)
+            finally:
+                # Aborted or disconnected (or about to be): unusable here.
+                state.handle, state.suspended = (sid, None), True
+        if confirmed is not True:
+            state.held_at = monotonic()
+            log.info("Copilot SDK: paused session %s was left in place (%s); the pause is kept until its deletion "
+                     "is confirmed", sid, "no runtime" if confirmed is None else "deletion not confirmed")
+            raise SessionHeld("the paused session's deletion wasn't confirmed")
+        _forget(state)
+
+    async def _discard_then_restore(self, coroutine, state, key, previous):
+        try:
+            await coroutine
+        finally:
+            self._restore(key, state, previous)
+
+    def _restore(self, key, state, previous):
+        """Put a Fusion tier's prior confirmed state back in place of its
+        discarded candidate *state*, but only once *state* holds no handle: a
+        recorded pause keeps its Hermes key (the registry entry), SDK session
+        ID and full batch until the runtime confirms its deletion. Otherwise
+        *state* keeps *previous* too, and nothing is exposed early. Runs in the
+        cleanup task, so cancelling its caller can't cut it short."""
+        if state.handle is not None:
+            state.previous = previous
+        elif self.sessions.get(key) is state:
+            self.sessions[key] = previous
+        else:
+            # *state* was taken off the registry meanwhile (shutdown, or a new
+            # runtime generation): the idle prior handle has no place to go.
+            self._background(self.discard(previous, abort=False))
+
+    async def _rollback(self, key, state, *, restore=True, abort=True):
+        """Discard *state*. A Fusion tier candidate's prior confirmed state
+        (unless not to be restored, or past its TTL) is put back in its place
+        once the candidate's cleanup confirms it holds nothing (_restore); on
+        SessionHeld the candidate stays, keeping its prior state too."""
+        previous = state.previous
+        if previous is not None and (not restore or monotonic() - previous.touched >= self.ttl):
+            previous = None
+        if previous is None:
+            await self.discard(state, abort=abort)
+            return
+        # The candidate's discard must not delete the prior state's handle.
+        state.previous = None
+        await self.discard(state, abort=abort, restore=(key, previous))
+
+    def _confirm(self, state):
+        previous, state.previous = state.previous, None
+        if previous is not None:
+            # Delete the old idle handle off the response path: there must be
+            # no await between confirmation and returning the successful turn.
+            task = asyncio.create_task(self.discard(previous, abort=False))
+            self._retired.add(task)
+            task.add_done_callback(self._retired.discard)
+
+    async def reject(self, key, fingerprint, incoming=None):
+        """Keep an idle confirmed tier on catalog denial, but close any owned
+        pause, unless the denied request merely repeats the one that opened it
+        (the pause stays recoverable; see _repeats_pause). Returns True when
+        the pause was kept because its session is held or its deletion wasn't
+        confirmed: the facade then fails the request with session_held, not
+        the denial (a replacement request would wait on the same hold)."""
+        state = self.sessions.get(key)
+        if state is None or state.busy or (incoming is not None and _repeats_pause(state, incoming)):
+            return False
+        if state.closing is not None:
+            # Its cleanup is still running: it alone decides; a pause it
+            # hasn't confirmed deleting yet is held.
+            return bool(state.pending)
+        if state.suspended and state.handle is not None and await self._suspended_held(state):
+            return True  # another runtime process holds it: left as it is
+        if state.config.fingerprint == fingerprint and not state.pending:
+            return False
+        state.busy = True
+        try:
+            if state.config.fingerprint != fingerprint:
+                await self.discard(state)
+            else:
+                await self._rollback(key, state)
+        except SessionHeld:
+            return True  # kept until its deletion is confirmed
+        finally:
+            state.busy = False
+        return False
+
+    async def invalidate(self, key, *, ticket=None):
+        state = self.sessions.get(key)
+        if state is None or (ticket is not None and state.ticket is not ticket):
+            return
+        if state.busy:
+            # Its owner checks dirty before publishing (and owns abort/delete).
+            state.dirty = True
+            return
+        if state.closing is not None:
+            # Its cleanup is still running (its caller may have been
+            # cancelled): it decides. An unconfirmed pause stays abandoned,
+            # and the interrupt watcher retries it.
+            return
+        state.busy = True
+        try:
+            await self._rollback(key, state)
+        except SessionHeld:
+            # Another runtime process holds the cancelled pause's persisted
+            # session: it stays as it is, and so does the pause (its session's
+            # next request gets session_held until the hold ends).
+            state.held_at = monotonic()
+        finally:
+            state.busy = False
+
+    async def collect(self, *, reserve=0, exclude=None):
+        expired_before = monotonic() - self.ttl
+        # Only idle sessions are collected: never one that is running, being
+        # admitted (it belongs to that request), or paused on Hermes's tools.
+        candidates = sorted((s.touched, key) for key, s in self.sessions.items()
+                            if _collectable(s) and key != exclude and key not in self._owners)
+        for touched, key in candidates:
+            if touched >= expired_before and len(self.sessions) + reserve <= self.limit:
+                break
+            state = self.sessions.get(key)
+            if state and _collectable(state) and state.touched == touched and key not in self._owners:
+                del self.sessions[key]
+                await self._close(key, state)
+
+    async def close(self):
+        if self._collection is not None:
+            await asyncio.gather(self._collection, return_exceptions=True)
+        await asyncio.gather(*self._stops.values(), return_exceptions=True)
+        await asyncio.gather(*self._retired, return_exceptions=True)
+        await asyncio.gather(*(task for tasks in list(self._closing.values()) for task in tasks),
+                             return_exceptions=True)
+        states = list(self.sessions.values())
+        self.sessions.clear()
+        self._ledgers.clear()
+        # Shutdown: a session another runtime process holds is left in place.
+        await asyncio.gather(*(self.discard(s, abort=bool(s.pending), keep_held=False) for s in states))
+
+    async def run(self, key, config, incoming, *, credential, tools, ticket, display_names=None, media=None):
+        if key in self._owners:
+            raise handback_failed("another request owns this Hermes session")
+        owner = self._admit(key)
+        try:
+            await self._settled(key, ticket)
+            return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
+                                   display_names=display_names, media=media)
+        except SessionHeld:
+            # The paused session was left in place (held elsewhere, or its
+            # deletion unconfirmed): the pause is kept and no replacement was
+            # started.
+            raise session_held() from None
+        finally:
+            if self._owners.get(key) is owner:
+                del self._owners[key]
+
+    async def _run(self, key, config, incoming, *, credential, tools, ticket, display_names=None, media=None,
+                   _continuation=False, _origins=None, _nudge=False):
+        existed = key in self.sessions
+        await self.collect(reserve=not existed, exclude=key)
+        state = self.sessions.get(key)
+        if state and state.busy:
+            raise handback_failed("another request owns this Hermes session")
+        if state is None and len(self.sessions) >= self.limit:
+            raise session_limit(self.limit)
+        if state and ((not state.pending and monotonic() - state.touched >= self.ttl)
+                      or (state.pending and (interrupted(state.ticket) or state.abandoned))):
+            # An idle session past its TTL, a pause Hermes cancelled, or an
+            # abandoned pause whose deletion the runtime hasn't confirmed yet
+            # (retried here). A pause waiting on Hermes's tools never expires.
+            # Until a deletion is confirmed (SessionHeld) nothing is rebuilt or
+            # sent beside it.
+            state.busy = True
+            try:
+                await self._rollback(key, state, restore=state.config.fingerprint == config.fingerprint,
+                                     abort=bool(state.pending))
+            finally:
+                state.busy = False
+            state = self.sessions[key]
+        if _origins is None:
+            # Read before anything below discards the state.
+            _origins = _turn_origins(state, self._ledgers.get(key))
+        if not _continuation and _repeats_pause(state, incoming):
+            # The request that opened this waiting turn, sent again (a retry,
+            # whatever model, settings or sign-in it now carries, even after
+            # the turn was rebuilt on rewritten history): not a new turn.
+            # Nothing is sent and the pause stays recoverable.
+            raise pause_waiting()
+        decision = reconcile(state, config, incoming)
+        resumed = False
+        if not _continuation and state is not None and state.suspended and state.handle is not None:
+            handback = decision.action is Action.TOOL_RESULTS
+            refused = _signed_out(state, config) if handback else None
+            staged = handback and (state.turn is None or state.turn.output.mode == "staged")
+            if (not handback or refused or staged) and await self._suspended_held(state):
+                # Anything but resuming it here (a new turn, a refused
+                # sign-in, a staged Fusion rebuild, a fallback model,
+                # rewritten history) abandons the persisted pause: never while
+                # another runtime process positively holds its session. Nothing
+                # here changes until it lets go.
+                raise session_held()
+            if handback:
+                # The pause's runtime is gone; its session is persisted. Resume
+                # it and hand the results to the original pending calls, or rebuild.
+                state.key = key
+                # This request now owns the pause: cancelling it ends the pause.
+                prior, state.ticket = state.ticket, ticket
+                state.busy = True
+                try:
+                    if refused:
+                        # Abandons the pause, unless the deletion guard finds
+                        # its session held (SessionHeld: left as it is).
+                        await self._rollback(key, state, restore=False)
+                        raise handback_failed(refused)
+                    try:
+                        lost = await self._resume(key, state, config, credential, tools, ticket)
+                    except Exception as exc:
+                        # Another runtime process holds the session, or this
+                        # runtime died too: the pause stays suspended (retryable).
+                        if state.suspended and not state.dirty:
+                            state.ticket = prior
+                        raise map_error(exc) from None
+                    if lost is not None:
+                        # A staged phase's session is still unattached here:
+                        # dropped only if no other runtime process holds it.
+                        await self.discard(state)
+                except (SessionHeld, HeldCancelled):
+                    state.ticket = prior  # the pause is as it was
+                    raise
+                finally:
+                    state.busy = False
+                if lost is None:
+                    resumed = True
+                else:
+                    log.info("Copilot SDK: the SDK runtime was lost during a tool pause and the session could not "
+                             "be resumed (%s); rebuilding the session with the executed results as history", lost)
+                    decision, _continuation = Decision(Action.REBUILD, "resume_failed"), True
+        why = refusal = None
+        if not _continuation and decision.action is Action.REBUILD and incoming[-1]["role"] == "tool":
+            # Results the live state can't take as a direct hand-back: rebuild
+            # with them as history and send empty, or refuse (before a discard
+            # clears the pause they are checked against).
+            why, refusal = recovery(state, config, incoming, self._ledgers.get(key))
+        continuation = _continuation or why is not None
+        # Hermes's nudged retry of a settled Fusion round: its ledger stays
+        # until this continuation is sent.
+        nudge = _nudge or why == _EMPTY_STOP_RETRY
+        if why:
+            log.info("Copilot SDK: %s; rebuilding the session with the executed results as history (%s)",
+                     why, decision.reason)
+        if decision.action is Action.REBUILD:
+            log.debug("Copilot SDK REBUILD: %s", decision.reason)
+            if state and state.previous is not None:
+                # Superseding a paused candidate must never apply its replies
+                # to another tier. Retain the prior confirmed handle only for
+                # this credential.
+                state.busy = True
+                try:
+                    await self._rollback(key, state, restore=state.config.fingerprint == config.fingerprint)
+                finally:
+                    state.busy = False
+                if refusal:
+                    raise handback_failed(refusal)
+                return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
+                                       display_names=display_names, media=media, _continuation=continuation,
+                                       _origins=_origins, _nudge=nudge)
+            # A continuation carries on the same Hermes turn in a replacement
+            # session, so it keeps what the superseded session learnt about
+            # its route; the runtime won't announce it again (see below).
+            inherited = bool(continuation and state and config.model == state.config.model and state.auto_resolved)
+            previous = None
+            if (state and not refusal and not state.dirty and not state.pending and state.handle is not None
+                    and state.config.fingerprint == config.fingerprint
+                    and state.config.model[0] == config.model[0] == "fusion"
+                    and state.config.model[1] != config.model[1] and incoming[-1]["role"] == "user"):
+                # The SDK's tier setter is pending until a user turn. Stage
+                # on a clean imported handle so a failed attempt cannot mutate
+                # the confirmed session's transcript, tools, or effective tier.
+                previous = state
+            elif state:
+                state.busy = True
+                try:
+                    await self.discard(state, abort=bool(state.pending))
+                finally:
+                    state.busy = False
+            if refusal:
+                raise handback_failed(refusal)
+            state = self.sessions[key] = Live(config, generation=state.generation if state else 0,
+                                              previous=previous, auto_resolved=inherited,
+                                              origins=_carry(_origins, incoming) if continuation else ())
+        else:
+            assert state is not None
+            state.busy = True
+        if not continuation and incoming[-1]["role"] == "user":
+            # A new Hermes turn: this request opened it.
+            state.origins = _carry((), incoming)
+        state.ticket = ticket
+        state.key = key
+        replies = None
+        rebuild = False
+        try:
+            tail = incoming[-1]
+            prompt = tail["content"] if tail["role"] == "user" else None
+            media = media or {}
+            # Current-turn images go as inline blobs; history images are imported.
+            attachments = blobs(tail.get("images", ()), media) if prompt is not None else None
+            if decision.action is Action.REBUILD:
+                model, tier = config.model
+                state.handle = await self.adapter.open_session(
+                    credential.token, model=model, fusion_tier=tier, system=config.system,
+                    history=incoming[:-1] if prompt is not None else incoming, reasoning_effort=config.effort,
+                    credential=credential, tools=tools, parallel=config.parallel, media=media,
+                )
+            if decision.action is Action.TOOL_RESULTS:
+                # Tool-result images ride the live hand-back as binaryResultsForLlm.
+                replies = [(state.pending[row["tool_call_id"]].request_id,
+                            tool_reply(row["content"], binary_results(row.get("images", ()), media)))
+                           for row in incoming[len(state.known):]]
+                assert state.turn is not None
+                state.turn.begin_round()
+            else:
+                replies = None
+                state.generation += 1
+                is_fusion = config.model[0] == "fusion"
+                # An empty send over a validated tool batch continues imported
+                # history. Unlike a new Fusion prompt it need not get a routing
+                # event. Explicit Fusion route/phase events still apply normally.
+                routed = is_fusion and not continuation
+                state.turn = Turn((tool["name"] for tool in tools), state.generation,
+                                  seen_requests=state.seen_requests, billed=state.billed,
+                                  awaiting_route=routed and not state.auto_resolved,
+                                  auto_resolved=is_fusion and state.auto_resolved,
+                                  display_names=display_names)
+                state.turn_input = list(incoming)
+            turn = state.turn
+            assert turn is not None
+            turn.emit = getattr(ticket, "emit", None) or (lambda *_: None)
+            turn.emit_status = getattr(ticket, 'emit_status', None) or (lambda _: None)
+            if interrupted(ticket) or state.dirty:
+                raise asyncio.CancelledError
+            if not nudge:
+                # Anything but the nudged retry ends a settled empty stop's turn.
+                self._ledgers.pop(key, None)
+            idle = await self.adapter.advance(state.handle, prompt=prompt, replies=replies,
+                                              on_event=turn.observe, ready=turn.batch, attachments=attachments,
+                                              limits=getattr(ticket, "limits", None),
+                                              on_progress=getattr(ticket, "progress", None))
+            if interrupted(ticket) or state.dirty:
+                raise asyncio.CancelledError
+            response, pending = turn.finish(ticket.model, idle=idle)
+            if config.model[1] is not None and not pending and not idle:
+                raise handback_failed("the Fusion turn did not finish")
+            if pending:
+                # Durable pause: the runtime buffers its event log, and a kill
+                # could lose the tail a resume needs (docs/DESIGN.md).
+                await self.adapter.save_session(state.handle[0])
+                if interrupted(ticket) or state.dirty:
+                    raise asyncio.CancelledError
+            if turn.output.pattern == "auto":
+                state.auto_resolved = True
+            elif turn.output.modern_route_started or turn.output.pattern in {"single", "cascade", "critique"}:
+                state.auto_resolved = False
+            state.known = [*incoming, canonical(response.choices[0].message.model_dump(exclude_none=True))]
+            state.pending = {p.hermes_id: p for p in pending}
+            if (accepted := _settled_round(state)) is not None:
+                # The decision on Hermes's nudged retry outlives this state.
+                self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins)
+            else:
+                self._ledgers.pop(key, None)
+            if not pending:
+                self._confirm(state)
+            return response
+        except BaseException as exc:
+            if (replies is not None and state.pending and not state.dirty and not interrupted(ticket)
+                    and not self.adapter.alive):
+                # The runtime died while taking the results. Whether or not it
+                # accepted some, the session's persisted pause decides: keep it
+                # for the next generation to resume and reconcile.
+                state.handle, state.suspended = (state.handle[0], None), True
+            else:
+                try:
+                    await self._rollback(key, state)
+                except SessionHeld:
+                    # The pause is kept until its deletion is confirmed. A
+                    # cancelled request stays cancelled; the hold stays too.
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise HeldCancelled("cancelled; the paused session's deletion wasn't confirmed") from exc
+                    raise
+            if resumed and isinstance(exc, PendingRejected):
+                # The resumed session refused a result it listed as pending.
+                rebuild = True
+                log.info("Copilot SDK: a resumed session refused a pending tool result; rebuilding the session "
+                         "with the executed results as history")
+            elif isinstance(exc, Exception):
+                error = map_error(exc, state.turn.error if state.turn else None)
+                # A tool round: a live hand-back, a continuation rebuilt with
+                # the executed results as history, or a turn that already
+                # issued tool requests. Its timeout is reported as a hand-back
+                # timeout (terminal, so a configured fallback model takes
+                # over). Any other error keeps its own class: the live state is
+                # gone, so a retry or fallback rebuilds with the results as
+                # history and never re-runs a tool.
+                tool_round = replies is not None or continuation or bool(state.turn and state.turn.ledger)
+                if tool_round and error.code in TIMEOUT_CODES:
+                    error = handback_timeout(timeout_detail(exc))
+                # The facade remembers a 5xx for Hermes's unmask probe (facade._ECHO_SECONDS).
+                raise error from None
+            else:
+                raise
+        finally:
+            if state.turn is not None:
+                state.turn.emit = lambda *_: None
+                state.turn.emit_status = lambda _: None
+            state.touched = monotonic()
+            state.busy = False
+        assert rebuild
+        return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
+                               display_names=display_names, media=media, _continuation=True,
+                               _origins=_origins, _nudge=nudge)
+
+    async def _held_elsewhere(self, sid):
+        """Whether sessions.checkInUse positively reports another runtime
+        process holds *sid* (a failed check is not a positive report)."""
+        try:
+            return bool(await self.adapter.in_use([sid]))
+        except Exception as exc:
+            log.debug("Copilot SDK in-use check failure for session %s: %s", sid, describe(exc, 500))
+            return False
+
+    async def _suspended_held(self, state):
+        """_held_elsewhere for a suspended pause's persisted session, with the
+        state reserved meanwhile so nothing else here touches it."""
+        state.busy = True
+        try:
+            return await self._held_elsewhere(state.handle[0])
+        finally:
+            state.busy = False
+
+    async def _resume(self, key, state, config, credential, tools, ticket):
+        """Reattach a suspended pause's persisted session in this runtime and
+        check it still waits on exactly the recorded calls. Returns None when
+        ``state.handle`` is live again, else why it can't be used (the caller
+        rebuilds). Raises, leaving the pause suspended, if its session was
+        left in place (session_held: another runtime process holds it, or its
+        deletion wasn't confirmed) or this runtime died too. Cancelled before
+        it attached, the pause ends only once resume_session confirms the
+        session's deletion (DeletedCancelled); any other cancellation keeps
+        it as it is. Cancelled once attached, it settles and deletes the
+        session under this attempt before re-raising; nothing is handed back."""
+        sid = state.handle[0]
+        if state.turn is None or state.turn.output.mode == "staged":
+            # Staged Fusion phases hold uncommitted output in this process;
+            # a resumed session can't be checked against it.
+            return "a staged Fusion phase was in progress"
+        model, tier = config.model
+        items = []
+        try:
+            handle = await self.adapter.resume_session(
+                sid, credential=credential, model=model, fusion_tier=tier, reasoning_effort=config.effort,
+                system=config.system, tools=tools, parallel=config.parallel)
+        except SessionHeld:
+            # Reported by the first check or by the failed attach's deletion
+            # guard: the session was left in place, so the pause is kept.
+            log.info("Copilot SDK: another runtime process holds paused session %s; it is left untouched", sid)
+            raise session_held() from None
+        except HeldCancelled:
+            # Cancelled before it attached, and nothing confirmed the
+            # session's deletion: the pause stays suspended with its batch.
+            log.info("Copilot SDK: paused session %s was left in place; the pause is kept", sid)
+            raise
+        except SessionDeleted as exc:
+            # Failed before it attached, and the runtime confirmed the
+            # session's deletion: nothing is left to delete; the caller rebuilds.
+            _forget(state)
+            cause = exc.__cause__ or exc
+            log.debug("Copilot SDK resume failure for session %s: %s", sid, describe(cause, 500))
+            return f"resume failed: {type(cause).__name__}"
+        except DeletedCancelled:
+            # Cancelled before it attached, and the runtime confirmed the
+            # session's deletion: the pause is gone.
+            _forget(state)
+            raise
+        except Exception as exc:
+            if not self.adapter.alive:
+                raise
+            # Nothing was touched (the first check failed): the caller's
+            # discard deletes the session under its own guard, or keeps it.
+            log.debug("Copilot SDK resume failure for session %s: %s", sid, describe(exc, 500))
+            return f"resume failed: {type(exc).__name__}"
+        # Attached in this runtime: this attempt owns the handle from here.
+        try:
+            items = await self.adapter.pending_requests(handle)
+            lost = None if _same_pending(items, state.pending) else "its pending tool calls differ from the pause"
+        except Exception as exc:
+            if not self.adapter.alive:
+                await self._detach(state, handle)
+                raise
+            log.debug("Copilot SDK pending-request listing failure for session %s: %s", sid, describe(exc, 500))
+            lost = f"could not list its pending tool calls: {type(exc).__name__}"
+        except BaseException:
+            await self._abandon(key, state, handle)
+            raise
+        if interrupted(ticket) or state.dirty:
+            await self._abandon(key, state, handle)
+            raise asyncio.CancelledError
+        if lost is not None:
+            # The caller discards it (aborted and deleted, shielded).
+            state.handle, state.suspended = handle, False
+            return lost
+        state.handle, state.suspended = handle, False
+        log.info("Copilot SDK: resumed session %s with its %d pending tool call(s) after a runtime loss",
+                 sid, len(items))
+        return None
+
+    async def _detach(self, state, handle):
+        """The runtime died with *handle* attached: forget it locally (no RPC
+        reaches a dead runtime) and keep the pause suspended for the next one."""
+        await self.adapter.drop_session(handle, abort=False)
+        state.handle, state.suspended = (handle[0], None), True
+
+    async def _abandon(self, key, state, handle):
+        """Cancelled after *handle* attached: abort, settle and delete it under
+        this attempt (shielded; the key's next request waits for it). Without
+        a confirmed deletion the pause is kept, abandoned (HeldCancelled)."""
+        if not self.adapter.alive:
+            await self._detach(state, handle)
+            return
+        state.handle, state.suspended = handle, False
+        try:
+            await self._rollback(key, state)
+        except SessionHeld:
+            raise HeldCancelled("cancelled; the paused session's deletion wasn't confirmed") from None
+
+
+def _repeats_pause(state, incoming):
+    """Is *incoming* the request that opened *state*'s waiting pause, sent
+    again: its history up to and including the turn's user message, unchanged?
+    That is a retry of the paused turn, not a new one; a genuine new user turn
+    carries more (or other) history. A pause Hermes cancelled doesn't count."""
+    if (state is None or not state.pending or state.dirty or state.abandoned or interrupted(state.ticket)
+            or not incoming or incoming[-1]["role"] != "user"):
+        return False
+    users = [i for i, message in enumerate(state.known) if message["role"] == "user"]
+    if users and len(incoming) == users[-1] + 1 and same_history(state.known[:len(incoming)], incoming):
+        return True
+    # The turn may have been rebuilt on rewritten history (compression, a
+    # split bundled call, a fallback model) since it opened: the requests that
+    # opened it still identify it.
+    return any(same_history(origin, incoming) for origin in state.origins)
+
+
+def _turn_origins(state, ledger):
+    """The origins of the Hermes turn *state* is in the middle of, for a
+    continuation of it to carry: a pause waiting on Hermes's tools (live or
+    suspended) or a settled Fusion empty stop, else the empty stop's ledger.
+    A finished, lost or cancelled turn leaves none, so its request is a new
+    one again."""
+    if state is not None and not state.dirty and not state.abandoned and not interrupted(state.ticket) and (
+            state.pending or _settled_round(state) is not None):
+        return state.origins
+    return ledger[2] if ledger else ()
+
+
+def _carry(origins, incoming):
+    """*origins* plus the request history that opened *incoming*'s turn (up
+    to and including its last user message)."""
+    users = [i for i, message in enumerate(incoming) if message["role"] == "user"]
+    if not users:
+        return tuple(origins)
+    opening = [dict(message) for message in incoming[:users[-1] + 1]]
+    if any(same_history(origin, opening) for origin in origins):
+        return tuple(origins)
+    return (*origins, opening)
+
+
+def _collectable(state):
+    """Idle: not running and not paused on Hermes's tool results."""
+    return not state.busy and not state.pending
+
+
+def _resumable(state):
+    """A waiting pause a dead runtime held that the next one may resume."""
+    return (bool(state.pending) and state.handle is not None and not state.dirty and not state.busy
+            and not state.abandoned
+            and not interrupted(state.ticket))
+
+
+def _same_pending(items, pending):
+    """Do the runtime's pending external tool requests (listPendingRequests
+    rows) match the recorded pause exactly: same requestId, toolCallId, name
+    and arguments, root agent only, nothing missing or extra?"""
+    expected = {p.request_id: p for p in pending.values()}
+    if len(items) != len(expected) or len({item.get("requestId") for item in items}) != len(items):
+        return False
+    for item in items:
+        p = expected.get(item.get("requestId"))
+        if (p is None or item.get("agentId") or item.get("toolCallId") != p.call_id
+                or item.get("toolName") != p.name):
+            return False
+        try:
+            if arguments(item.get("arguments")) != p.arguments:
+                return False
+        except CopilotError:
+            return False
+    return True
+
+
+def _same_grant(old, new):
+    """May a live tool round made under credential fingerprint *old* carry on
+    in a replacement SDK session under *new*? An explicit token must match exactly.
+    A native credential needs the same pool row *and* a recorded, identical
+    grant (client ID and grant_id; see SessionCredential.fingerprint): a
+    refreshed token of one sign-in continues, a same-user re-sign-in (same row
+    ID, new grant_id) doesn't. A native credential without a recorded grant
+    never continues, not even unchanged: its sign-in can't be verified."""
+    if _explicit(old) or _explicit(new):
+        return old == new
+    return len(old) == len(new) == 3 and old[0] == new[0] and _granted(old) and old[1] == new[1]
+
+
+def _explicit(fingerprint):
+    return fingerprint[:1] == ("explicit",)
+
+
+def _granted(fingerprint):
+    grant = fingerprint[1] if len(fingerprint) == 3 else ()
+    return isinstance(grant, tuple) and len(grant) == 2 and all(grant)
+
+
+_NO_GRANT = ("the Copilot sign-in has no recorded grant, so its tool pause can't continue "
+             "(sign in again with `hermes auth add copilot-sdk`)")
+
+
+def _signed_out(state, config):
+    """Why the live tool round can't carry over to *config*'s sign-in, or None."""
+    return _grant_refusal(state.config.fingerprint, config.fingerprint)
+
+
+def _grant_refusal(old, new):
+    """Why a tool round made under fingerprint *old* can't carry over to *new*, or None."""
+    if _same_grant(old, new):
+        return None
+    if not _explicit(old) and not _granted(old):
+        return _NO_GRANT
+    return "the Copilot sign-in changed during a tool pause"
+
+
+def _lost(state, config, incoming=()):
+    if state is not None and state.pending and (reason := _signed_out(state, config)):
+        return reason
+    if _split_attempt(state, incoming):
+        return "results do not match a live SDK pause (after Hermes split a bundled tool_call)"
+    return "results do not match a live SDK pause"
+
+
+# Hermes's tool_search bridge. Hermes v0.23.2 splits a bundled call before it
+# persists the assistant turn (agent/tool_call_batches.py,
+# expand_local_tool_batches): the first piece keeps the call's ID, the rest get
+# new IDs, and each piece carries one entry as {"calls": [entry]}.
+
+
+_BRIDGE = "tool_call"
+_BRIDGE_NAMES = frozenset({"tool_call", "tool_search", "tool_describe"})
+_MAX_BRIDGE_CALLS = 10  # tools.connectors.gateway.config.MAX_CALLS_PER_DISPATCH
+_CONNECTOR_PREFIX = "connectors__"
+
+
+def _bridge_entries(call):
+    """The entries Hermes splits a paused bridge call into, normalized as
+    Hermes does (tools.tool_search_validation.normalize_tool_call_entries),
+    or None when Hermes leaves the call intact."""
+    if call["function"]["name"] != _BRIDGE:
+        return None
+    try:
+        raw = json.loads(call["function"]["arguments"]).get("calls")
+        if isinstance(raw, str):
+            raw = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(raw, list) or not 1 < len(raw) <= _MAX_BRIDGE_CALLS:
+        return None
+    entries = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            return None
+        name, args = str(entry.get("name") or "").strip(), entry.get("arguments")
+        if args is None or (isinstance(args, str) and not args.strip()):
+            args = {}
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                return None
+        if not name or name in _BRIDGE_NAMES or not isinstance(args, dict):
+            return None
+        entries.append({"name": name, "arguments": args})
+    if all(entry["name"].startswith(_CONNECTOR_PREFIX) for entry in entries):
+        return None  # connector-only batches keep their dispatcher and shape
+    return entries
+
+
+def _handback_row(incoming):
+    """Index of the assistant row before the trailing tool rows, or None."""
+    end = len(incoming)
+    while end and incoming[end - 1]["role"] == "tool":
+        end -= 1
+    return end - 1 if end < len(incoming) and end >= 2 and incoming[end - 1]["role"] == "assistant" else None
+
+
+def _split_attempt(state, incoming):
+    """Diagnostics only: the pause holds a bundled bridge call, and the hand-back
+    declares that call's ID among more calls than were paused."""
+    if state is None or not state.pending or not state.known or not incoming:
+        return False
+    at = _handback_row(incoming)
+    calls = state.known[-1].get("tool_calls") or ()
+    got = (incoming[at].get("tool_calls") or ()) if at is not None else ()
+    bundled = {c["id"] for c in calls if _bridge_entries(c)}
+    return len(got) > len(calls) and bool(bundled & {c["id"] for c in got})
+
+
+def split_bridge_handback(state, config, incoming):
+    """True when Hermes split a bundled bridge call of the paused batch into
+    one call per entry and the request ends with exactly the results of those
+    calls. Hermes executed every piece, so the batch is imported as history
+    into a fresh session (the pause only knows the bundled call); nothing is
+    dispatched again. The history prefix may also have been compressed. A
+    piece that differs from Hermes's split, an extra, missing or reused ID,
+    other content, or another sign-in fails closed."""
+    if (state is None or not state.pending or state.dirty or not state.known
+            or not _same_grant(state.config.fingerprint, config.fingerprint)):
+        return False
+    paused, at = state.known[-1], _handback_row(incoming)
+    if paused["role"] != "assistant" or at is None:
+        return False
+    calls = paused.get("tool_calls") or []
+    if len(calls) != len(state.pending) or {c["id"] for c in calls} != state.pending.keys():
+        return False
+    row, tail = incoming[at], incoming[at + 1:]
+    if {k: v for k, v in row.items() if k != "tool_calls"} != {k: v for k, v in paused.items() if k != "tool_calls"}:
+        return False
+    got, n, split = row.get("tool_calls") or [], 0, False
+    for call in calls:
+        if n < len(got) and got[n] == call:
+            n += 1
+            continue
+        entries = _bridge_entries(call)
+        pieces = got[n:n + len(entries)] if entries else []
+        if (not entries or len(pieces) != len(entries) or pieces[0]["id"] != call["id"]
+                or any(piece != {"id": piece["id"], "type": "function",
+                                 "function": {"name": _BRIDGE, "arguments": json_text({"calls": [entry]})}}
+                       for piece, entry in zip(pieces, entries))):
+            return False
+        n, split = n + len(entries), True
+    ids = [c["id"] for c in got]
+    seen = {c["id"] for m in (*state.known[:-1], *incoming[:at]) for c in m.get("tool_calls") or ()}
+    seen |= {m["tool_call_id"] for m in (*state.known[:-1], *incoming[:at]) if m["role"] == "tool"}
+    return (split and n == len(got) and len(set(ids)) == len(ids)
+            and not (set(ids) - state.pending.keys()) & seen
+            and len(tail) == len(ids) and {m["tool_call_id"] for m in tail} == set(ids))
+
+
+def compacted_handback(state, config, incoming):
+    """True when Hermes rewrote history (e.g. context compression) while a
+    tool batch was paused, and the request still ends with exactly that
+    batch's results. Hermes already executed those tools, so the batch can be
+    imported as history into a fresh session; nothing is dispatched again.
+    Anything partial, unknown or reordered still fails closed."""
+    if (state is None or not state.pending or state.dirty or not state.known
+            or not _same_grant(state.config.fingerprint, config.fingerprint)):
+        return False
+    size = len(state.pending)
+    if len(incoming) <= size + 1 or same_history(state.known, incoming[:len(state.known)]):
+        return False
+    tail, call = incoming[-size:], incoming[-size - 1]
+    paused = state.known[-1]
+    return (all(m["role"] == "tool" for m in tail)
+            and len({m["tool_call_id"] for m in tail}) == size
+            and {m["tool_call_id"] for m in tail} == state.pending.keys()
+            and call["role"] == "assistant" and paused["role"] == "assistant"
+            and call.get("tool_calls") == paused.get("tool_calls"))
+
+
+_SETTINGS = ("model", "system", "tools", "effort", "parallel")
+
+
+def exact_handback(state, config, incoming):
+    """True when the request is exactly the paused batch's results after the
+    unchanged known history, under the same sign-in, whatever else changed:
+    a refreshed token (a new fingerprint of the same grant), or another model
+    or request setting (e.g. Hermes's fallback model after a hand-back
+    timeout). The paused session can't take them under the new settings, so
+    the executed batch is imported as history; nothing is dispatched again."""
+    if (state is None or not state.pending or state.dirty
+            or not _same_grant(state.config.fingerprint, config.fingerprint)):
+        return False
+    size = len(state.known)
+    tail = incoming[size:]
+    return (same_history(state.known, incoming[:size]) and len(tail) == len(state.pending)
+            and all(m["role"] == "tool" for m in tail)
+            and {m["tool_call_id"] for m in tail} == state.pending.keys())
+
+
+def recovery(state, config, incoming, settled=None):
+    """Decide a request ending in tool results that the live state can't take
+    as a direct hand-back (docs/DESIGN.md#tool-hand-back).
+
+    Returns ``(why, None)`` to rebuild a session with the executed results as
+    history and send empty, or ``(None, reason)`` to refuse. Tools are never
+    run or dispatched again either way.
+
+    - A live pause: the request must carry exactly its batch's results, after
+      the known history or a rewrite of it (compression, Hermes's split of a
+      bundled bridge call), under the same sign-in. The model and the other
+      request settings may change (Hermes's fallback model, a refreshed token).
+    - A settled Fusion empty stop: Hermes's nudged retry of the round it
+      accepted, under the same sign-in. *settled* is the registry's ledger of
+      it, ``(fingerprint, accepted round, origins)``, which outlives the state
+      (collected, or discarded by a refusal) until the next request is sent.
+    - No live tool round (never created, collected while idle, or discarded by
+      a failure or cancellation): handled like any stateless provider. The
+      request's history is the whole state; open_session validates its tool
+      batches when it imports them.
+    """
+    if state is not None and not state.dirty and state.pending:
+        if _signed_out(state, config):
+            return None, _lost(state, config, incoming)
+        if exact_handback(state, config, incoming):
+            changed = [key for key in _SETTINGS if getattr(state.config, key) != getattr(config, key)]
+            if not changed:
+                return "the GitHub token was refreshed during a tool pause", None
+            return ("the request changed during a tool pause (%s; e.g. Hermes's fallback model)"
+                    % ", ".join(key + " changed" for key in changed)), None
+        if compacted_handback(state, config, incoming):
+            return "history was rewritten during a tool pause", None
+        if split_bridge_handback(state, config, incoming):
+            return "Hermes split a bundled tool_call during a tool pause (split_bridge_batch)", None
+        return None, _lost(state, config, incoming)
+    if settled is None and (accepted := _settled_round(state)) is not None:
+        settled = (state.config.fingerprint, accepted)
+    if settled is not None:
+        fingerprint, accepted = settled[:2]
+        if not _round_matches(accepted, incoming):
+            return None, _lost(state, config, incoming)
+        if reason := _grant_refusal(fingerprint, config.fingerprint):
+            return None, reason
+        return _EMPTY_STOP_RETRY, None
+    return "no live SDK pause holds these results", None
+
+
+_EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
+
+
+def _settled_round(state):
+    """The tool round a Fusion turn accepted before ending with an empty stop
+    (declaration and results), while that state is live, else None. Hermes
+    may nudge and resend it; it is still that turn."""
+    if (state is None or state.pending or state.dirty or len(state.known) < 3
+            or state.config.model[0] != "fusion" or state.known[-1] != {"role": "assistant", "content": ""}):
+        return None
+    # Walk back from the empty stop to the declaration for the accepted batch.
+    start = len(state.known) - 2
+    while start > 0 and state.known[start]["role"] == "tool":
+        start -= 1
+    accepted = state.known[start:-1]
+    if len(accepted) < 2 or not accepted[0].get("tool_calls"):
+        return None
+    return accepted
+
+
+def empty_stop_retry(state, config, incoming):
+    """Match a settled Fusion tool round, not a live pause. Hermes may rewrite
+    the history prefix and append a nudge to the final result. Match the batch
+    against the results we actually accepted, without depending on nudge text.
+    The accepted results are rebuilt into a replacement SDK session, so like
+    any carried pause it needs a verifiable sign-in (_same_grant): a native
+    credential without a recorded grant fails closed (see _empty_stop_shape)."""
+    return _empty_stop_shape(state, config, incoming) and _same_grant(state.config.fingerprint, config.fingerprint)
+
+
+def _empty_stop_shape(state, config, incoming):
+    """empty_stop_retry without the sign-in check (for its diagnostic)."""
+    accepted = _settled_round(state)
+    return accepted is not None and _round_matches(accepted, incoming)
+
+
+def _round_matches(accepted, incoming):
+    """Does *incoming* end with the *accepted* round, its final result
+    possibly extended by Hermes's nudge?"""
+    if len(incoming) < len(accepted):
+        return False
+    retry = incoming[-len(accepted):]
+    return (retry[0].get("tool_calls") == accepted[0]["tool_calls"]
+            and same_history(accepted[1:-1], retry[1:-1])
+            and retry[-1].get("tool_call_id") == accepted[-1]["tool_call_id"]
+            and retry[-1]["content"].startswith(accepted[-1]["content"]))
+
+
+def for_adapter(adapter):
+    if not hasattr(adapter, "registry"):
+        adapter.registry = Registry(adapter)
+    return adapter.registry

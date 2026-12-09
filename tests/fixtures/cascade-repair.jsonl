@@ -1,0 +1,16 @@
+{"type":"session.fusion_resolved","data":{"fusionId":"f","pattern":"cascade","phasePlan":[{"kind":"primary","role":"solver","scope":"root","conditional":false},{"kind":"judge","role":"judge","scope":"review","conditional":false},{"kind":"repair","role":"solver","scope":"root","conditional":true}]}}
+{"type":"external_tool.requested","data":{"requestId":"r1","toolCallId":"call1","toolName":"read_file","hasHandler":false,"arguments":{"path":"fixture.txt"}}}
+{"type":"external_tool.requested","data":{"requestId":"r2","toolCallId":"call2","toolName":"delegate_task","hasHandler":false,"arguments":{"tasks":[{"goal":"Fixture task","option":"fast"}]}}}
+{"type":"assistant.fusion_phase_completed","data":{"fusionId":"f","phaseId":"f:phase:0","phaseKind":"primary","role":"solver","conversationScope":"root","status":"succeeded"}}
+{"type":"assistant.fusion_phase_completed","data":{"fusionId":"f","phaseId":"f:judge","phaseKind":"judge","role":"judge","conversationScope":"review","status":"succeeded","verdict":"reject"}}
+{"type":"session.fusion_handoff","data":{"fusionId":"f","sourcePhaseId":"f:judge","targetPhaseId":"f:repair","targetModel":"claude-opus-5.5"}}
+{"type":"external_tool.requested","data":{"requestId":"r3","toolCallId":"toolu3","toolName":"read_file","hasHandler":false,"arguments":{"path":"fixture.txt"}}}
+{"type":"external_tool.requested","data":{"requestId":"r4","toolCallId":"toolu4","toolName":"delegate_task","hasHandler":false,"arguments":{"tasks":[{"goal":"Fixture task","option":"fast"}]}}}
+{"type":"assistant.fusion_phase_completed","data":{"fusionId":"f","phaseId":"f:repair","phaseKind":"repair","role":"solver","conversationScope":"root","status":"succeeded"}}
+{"type":"session.fusion_commit_started","data":{"fusionId":"f","commitId":"f:commit","sourcePhaseId":"f:repair"}}
+{"type":"assistant.message","data":{"messageId":"m1","content":"","toolRequests":[{"toolCallId":"toolu3","name":"read_file","arguments":{"path":"fixture.txt"}}],"fusion":{"fusionId":"f","commitId":"f:commit","phaseKind":"repair","conversationScope":"root"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"toolu3","success":true,"fusion":{"fusionId":"f","commitId":"f:commit","phaseKind":"repair","conversationScope":"root"}}}
+{"type":"assistant.message","data":{"messageId":"m2","content":"","toolRequests":[{"toolCallId":"toolu4","name":"delegate_task","arguments":{"tasks":[{"goal":"Fixture task","option":"fast"}]}}],"fusion":{"fusionId":"f","commitId":"f:commit","phaseKind":"repair","conversationScope":"root"}}}
+{"type":"tool.execution_complete","data":{"toolCallId":"toolu4","success":true,"fusion":{"fusionId":"f","commitId":"f:commit","phaseKind":"repair","conversationScope":"root"}}}
+{"type":"assistant.message","data":{"messageId":"m3","content":"Committed repair answer","toolRequests":[],"fusion":{"fusionId":"f","commitId":"f:commit","phaseKind":"repair","conversationScope":"root"}}}
+{"type":"session.fusion_completed","data":{"fusionId":"f","commitId":"f:commit","pattern":"cascade","outcome":"completed","finalSourcePhaseId":"f:repair"}}
