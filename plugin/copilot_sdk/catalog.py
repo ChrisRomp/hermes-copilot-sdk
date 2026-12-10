@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import sha256
@@ -238,8 +239,9 @@ _TTL = 60.0
 _CACHE_LIMIT = 16
 _cache: dict[bytes, tuple[float, Catalog]] = {}
 _lock = Lock()
-# Only the latest in-flight fetch for a token can publish to either cache.
-_refreshes: dict[bytes, object] = {}
+# The latest in-flight fetch per token: the only one that may publish to
+# either cache, and the future its ordinary misses join (on its own loop).
+_refreshes: dict[bytes, asyncio.Future] = {}
 # Per-model vision flags from every catalog this process has loaded. Unlike
 # the access cache they don't expire: they're model properties, used only to
 # advertise capability to Hermes; each request still checks the live catalog.
@@ -272,7 +274,7 @@ def cached_models(token: str) -> Catalog | None:
         return item[1] if item and item[0] > monotonic() else None
 
 
-def _finish_refresh(key: bytes, ticket: object, catalog: Catalog | None) -> None:
+def _finish_refresh(key: bytes, ticket: asyncio.Future, catalog: Catalog | None) -> None:
     with _lock:
         if _refreshes.get(key) is not ticket:
             return  # Superseded for this token, or globally invalidated.
@@ -288,20 +290,55 @@ def _finish_refresh(key: bytes, ticket: object, catalog: Catalog | None) -> None
                 _vision[model] = entry.supports_vision
 
 
-async def get_models(adapter: Any, token: str, *, force_refresh: bool = False) -> Catalog:
-    """Call inside the SDK manager operation; never serve stale data on a failed refresh."""
-    if not token:
-        raise ValueError("Copilot SDK catalog requires a GitHub token")
-    key = _token_key(token)
-    with _lock:
-        if force_refresh:
-            _cache.pop(key, None)
-        elif (item := _cache.get(key)) and item[0] > monotonic():
-            return item[1]
-        _refreshes[key] = ticket = object()
+async def _fetch(adapter: Any, token: str, key: bytes, ticket: asyncio.Future) -> Catalog:
+    """Run one fetch in the caller's task and settle *ticket* for its joiners."""
     catalog = None
     try:
         catalog = normalize_catalog(await adapter.list_models(token))
         return catalog
+    except Exception as exc:
+        ticket.set_exception(exc)
+        ticket.exception()  # Joiners re-raise it; with none, don't log it as never retrieved.
+        raise
     finally:
         _finish_refresh(key, ticket, catalog)
+        if catalog is not None:
+            ticket.set_result(catalog)
+        elif not ticket.done():
+            ticket.cancel()  # The owner was cancelled: joiners retry rather than wait forever.
+
+
+async def get_models(adapter: Any, token: str, *, force_refresh: bool = False) -> Catalog:
+    """Call inside the SDK manager operation; never serve stale data on a failed refresh.
+
+    An ordinary miss joins the token's in-flight fetch; a forced refresh, or
+    the first miss after invalidation, starts a new one that supersedes it.
+    """
+    if not token:
+        raise ValueError("Copilot SDK catalog requires a GitHub token")
+    key = _token_key(token)
+    loop = asyncio.get_running_loop()
+    while True:
+        with _lock:
+            if force_refresh:
+                _cache.pop(key, None)
+            elif (item := _cache.get(key)) and item[0] > monotonic():
+                return item[1]
+            inflight = None if force_refresh else _refreshes.get(key)
+            if inflight is None or not inflight.get_loop().is_running():
+                # Nothing to join, or its loop stopped mid-fetch: a new generation.
+                _refreshes[key] = ticket = loop.create_future()
+                break
+        if inflight.get_loop() is not loop:
+            # A future can't be awaited across loops: fetch for this caller
+            # only, leaving the other loop's fetch to publish.
+            return normalize_catalog(await adapter.list_models(token))
+        try:
+            # Shielded: a cancelled joiner must not cancel the others' fetch.
+            return await asyncio.shield(inflight)
+        except asyncio.CancelledError:
+            task = asyncio.current_task()
+            if not inflight.cancelled() or (task is not None and task.cancelling()):
+                raise
+            # Only the owner was cancelled: join or start a newer fetch.
+    return await _fetch(adapter, token, key, ticket)
