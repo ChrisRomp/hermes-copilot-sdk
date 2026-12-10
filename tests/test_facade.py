@@ -399,3 +399,24 @@ def test_sessionless_new_tool_round_still_needs_a_session(fake, change):
     with pytest.raises(CopilotError):
         profile.create_client(api_key="one").chat.completions.create(**options)
     assert not fake.calls
+
+
+def test_metadata_context_length_falls_back_for_fusion_without_catalog(monkeypatch):
+    import sys
+
+    from copilot_sdk import profile as profile_module
+
+    def no_load(*args, **kwargs):
+        raise AssertionError("metadata-only lookup must not load the catalog")
+
+    monkeypatch.setattr(profile_module, "_load_catalog", no_load)
+    before = {name for name in sys.modules if name == "copilot" or name.startswith("copilot.")}
+    profile = profile_module.profile
+    for model in ("fusion", "fusion-high", "fusion-max"):
+        assert profile.live_context_length(model) == 200_000
+        assert profile.live_context_length(model, base_url="copilot-sdk://runtime") == 200_000
+    assert profile.live_context_length("some-unknown-model") is None
+    assert profile.live_context_length("auto") is None
+    assert profile.live_context_length("fusion-max", base_url="https://elsewhere") is None
+    after = {name for name in sys.modules if name == "copilot" or name.startswith("copilot.")}
+    assert after == before
