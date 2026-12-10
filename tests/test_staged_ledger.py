@@ -408,3 +408,58 @@ def test_an_image_first_retry_after_compression_fails_closed():
     shot = _without_images(result, "shot\n[Attached image \u2014 stripped after compression]" + NUDGE)
     assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], opening, declaration, shot],
                     _settled(accepted, [known])) == LOST
+
+
+# --- stand-ins read through canonical() trimming and image URLs ------------------
+
+URL_OPENING = {"role": "user", "content": [_text("Use the fixture"),
+                                           {"type": "image_url", "image_url": {"url": "https://example.invalid/a.png"}}]}
+INDENTED_FIRST = {"role": "user", "content": [image_part(png()),
+                                              _text("  [Attached image \u2014 stripped after compression]\nLook")]}
+
+
+def test_an_image_url_part_dropped_by_hermes_reads_as_the_same_row():
+    # CCR r4868448972: canonical() records a non-data image as an
+    # "[Image URL: ...]" line, with no images field. Hermes drops or replaces
+    # that part like any image part; the row is still the same message.
+    known, copies = _copies(URL_OPENING)
+    assert not known.get("images") and known["content"].endswith("[Image URL: https://example.invalid/a.png]")
+    assert all(copy["content"] != known["content"] for copy in copies)
+    for copy in copies:
+        assert _same_rows([known], [copy])
+    # Its text still compares whole, and a second stand-in is another row.
+    for other in ("Use the fixture again", "Use the fixture\n" + EVICTED_IMAGE + "\n" + EVICTED_IMAGE):
+        assert not _same_rows([known], [{**copies[0], "content": other}])
+
+
+def test_an_image_url_retry_after_compression_fails_closed():
+    # CCR r4868448972: compression stripped the opening's URL image and the
+    # accepted result's image. Still the settled turn: refused as lost state.
+    known, (opening, *_) = _copies(URL_OPENING)
+    declaration, result = accepted = _round("d1")
+    shot = _without_images(result, "shot\n[Attached image \u2014 stripped after compression]" + NUDGE)
+    assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], opening, declaration, shot],
+                    _settled(accepted, [known])) == LOST
+
+
+def test_a_stand_in_reads_through_trimmed_indentation():
+    # CCR r4868449019: canonical() trimmed the indentation off an image-first
+    # opening's text; once compression puts a stand-in first, that text is
+    # no longer first and keeps its indentation.
+    known, copies = _copies(INDENTED_FIRST)
+    assert known["content"] == "[Attached image \u2014 stripped after compression]\nLook"
+    for copy in copies:
+        assert _same_rows([known], [copy])
+    compressed = copies[0]["content"]
+    # Indentation anywhere else is still text, and so is a second stand-in.
+    for other in (compressed.replace("\nLook", "\n  Look"), compressed + "\n" + EVICTED_IMAGE,
+                  "  " + compressed):
+        assert not _same_rows([known], [{**copies[0], "content": other}])
+
+
+def test_an_indented_image_first_retry_after_compression_fails_closed():
+    known, (opening, *_) = _copies(INDENTED_FIRST)
+    declaration, result = accepted = _round("d1")
+    shot = _without_images(result, "shot\n[Attached image \u2014 stripped after compression]" + NUDGE)
+    assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], opening, declaration, shot],
+                    _settled(accepted, [known])) == LOST

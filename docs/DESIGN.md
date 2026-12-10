@@ -225,8 +225,12 @@ results and isn't an exact live hand-back:
   dropped images (removed, or replaced by Hermes's eviction, compression or
   image-rejection stand-in wherever the image part sat: before, between or
   after the row's text), as Hermes resends a turn without images after a
-  model rejects them; only those stand-ins may differ, and the row's text
-  must otherwise be unchanged. The round itself still compares its images,
+  model rejects them; only those stand-ins (at most one per image) may
+  differ, and the row's text must otherwise be unchanged. A non-data image
+  is the `[Image URL: …]` line canonical() wrote for it, so that line may go
+  or become a stand-in too. A user row compares as canonical() trims it,
+  after the stand-ins go: a stand-in that now comes first leaves the
+  indentation the original row's first line had trimmed off. The round itself still compares its images,
   so such a retry is refused as lost state, never handled as a new turn
   that skips the sign-in check. One turn-boundary rule decides, checked
   before the round is matched: a user row after the turn's opening (kept

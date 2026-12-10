@@ -1351,26 +1351,78 @@ def _same_rows(known, incoming):
                                                for a, b in zip(known, incoming))
 
 
-def _imageless(known, row):
+def _imageless(known, row, *, suffix=False):
     """Is *row* the user or tool row *known* with its images gone, each
     dropped or replaced in place by one of Hermes's stand-ins? canonical()
     joins a row's parts with newlines, so a stand-in is a whole line where
-    its image was. Removing at most one such line per image must give back
-    the known text exactly (a user row trimmed, as canonical() trims it); a
-    line the known text has there is kept, even one that reads like a
-    stand-in. Any other change is another row."""
+    its image was, and a non-data image is a whole "[Image URL: ...]" line
+    of the known text (it has no images entry). Removing at most one
+    stand-in per image, and any of the known image-URL lines, must leave
+    the same text (for a user row, the same once trimmed, as canonical()
+    trims it: a stand-in can put the known text's trimmed indentation back
+    inside the row). A line the known text has is kept, even one that
+    reads like a stand-in; any other change is another row. With *suffix*,
+    the row's text may also go on after the known text (Hermes's nudge on a
+    final result)."""
     if (row.get("role") not in {"user", "tool"} or row.get("role") != known.get("role") or row.get("images")
-            or not known.get("images") or row.get("tool_call_id") != known.get("tool_call_id")):
+            or row.get("tool_call_id") != known.get("tool_call_id")):
         return False
-    lines, want, kept = row["content"].split("\n"), known["content"].split("\n"), []
-    for line in lines:
-        if len(kept) < len(want) and line == want[len(kept)]:
-            kept.append(line)
-        elif line not in _IMAGE_STAND_INS:
-            kept.append(line)
-    text = "\n".join(kept)
-    return (len(lines) - len(kept) <= len(known["images"])
-            and (text.strip() if row["role"] == "user" else text) == known["content"])
+    want = known["content"].split("\n")
+    if not known.get("images") and not any(map(_image_url_line, want)):
+        return False
+    return _strips_to(row["content"].split("\n"), want, len(known.get("images", ())),
+                      trim=row["role"] == "user", suffix=suffix)
+
+
+def _image_url_line(line):
+    """A line canonical() wrote for a non-data image part."""
+    return line.startswith("[Image URL: ") and line.endswith("]")
+
+
+def _strips_to(lines, want, images, *, trim, suffix=False):
+    """Can the row text *lines* be the known text *want* once Hermes's
+    stand-ins are removed from *lines* and image-URL lines from *want*
+    (at most one stand-in per image: per data image, plus per URL line
+    gone), comparing the two as canonical() would join them (trimmed, with
+    *trim*)? *suffix* lets *lines* go on after the last line of *want*.
+
+    A walk over both line lists, not a greedy scan: with trimming, which
+    line a stand-in replaced changes what the rest must equal. Its states
+    (row line, known line, stand-ins removed, URL lines dropped, phase)
+    number about the row's lines times its images, as only stand-ins, URL
+    lines and edge blanks shift the two lists apart. Phase 0 has kept nothing yet, so blank lines and a line's
+    indentation still fall to trimming; phase 1 compares lines exactly;
+    phase 2 has kept the last line, so only trailing blanks, stand-ins
+    and URL lines remain."""
+    n, m, urls = len(lines), len(want), sum(map(_image_url_line, want))
+    todo, seen = [(0, 0, 0, 0, 0)], set()
+    while todo:
+        state = todo.pop()
+        i, j, removed, dropped, phase = state
+        if state in seen or removed > images + urls:
+            continue
+        seen.add(state)
+        if removed <= images + dropped and (
+                (i == n or suffix) and j == m
+                # An empty text is one empty line or none.
+                or phase == 0 and (i == n and j == m - 1 and want[j] == "" or j == m and i == n - 1 and lines[i] == "")):
+            return True
+        if i < n and lines[i] in _IMAGE_STAND_INS:
+            todo.append((i + 1, j, removed + 1, dropped, phase))
+        if j < m and _image_url_line(want[j]):
+            todo.append((i, j + 1, removed, dropped + 1, phase))
+        if trim and phase != 1:
+            if i < n and not lines[i].strip():
+                todo.append((i + 1, j, removed, dropped, phase))
+            if j < m and not want[j].strip():
+                todo.append((i, j + 1, removed, dropped, phase))
+        if i < n and j < m and phase != 2:
+            line, known = (lines[i].lstrip(), want[j].lstrip()) if trim and phase == 0 else (lines[i], want[j])
+            if line == known:
+                todo.append((i + 1, j + 1, removed, dropped, 1))
+            if trim and line.rstrip() == known.rstrip():
+                todo.append((i + 1, j + 1, removed, dropped, 2))
+    return False
 
 
 def _settled_round(state):
