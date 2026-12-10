@@ -215,12 +215,14 @@ results and isn't an exact live hand-back:
   dropped ledger takes its decision with it: the live session's settled round
   is retired too, so a retry after its ledger expired or was evicted is
   handled with no live tool round, never judged against the live copy. A
-  batch that doesn't match
-  the round is refused as lost state only within the same turn (its last user
-  message is the one that opened the turn; compression keeps it). A batch
-  from another turn (a new user turn, or a Hermes fork sharing the session ID
-  such as a background review or `/btw`) finds the ledger stale: it is
-  dropped and the request is handled with no live tool round, below.
+  batch that doesn't match the round is refused as lost state only within
+  the same turn: the request keeps the history that opened the turn as its
+  prefix (image eviction aside) with no user message after it, or, when
+  compression rewrote that history, its last user message is the one that
+  opened the turn (compression keeps it). A batch from another turn (a new
+  user turn, even one repeating the prompt, or a Hermes fork sharing the
+  session ID such as a background review or `/btw`) finds the ledger stale:
+  it is dropped and the request is handled with no live tool round, below.
 - **No live tool round.** Rebuild from the request's history. This includes
   a retry after any other [empty ending after a tool
   round](#an-empty-ending-after-a-tool-round) (a fixed model, Fusion Single),

@@ -1286,14 +1286,19 @@ _NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
 
 def _same_turn(origins, incoming):
     """Is *incoming* in the turn opened by *origins* (the requests that opened
-    a settled Fusion turn)? Its last user message must be the one an opening
-    request ended with. Compression rewrites the history before it but keeps
-    that message; a new user turn or a Hermes fork (background review, /btw)
-    ends with another. Without either to compare, assume the same turn (the
-    caller then fails closed)."""
+    a settled Fusion turn)? When it keeps an opening as its prefix (image
+    eviction aside), it is that turn unless a user row follows the prefix:
+    a new user turn, even one repeating the prompt. With no opening kept,
+    as after compression, its last user message must be the one an opening
+    ended with: compression keeps that message, while a new user turn or a
+    Hermes fork (background review, /btw) ends with another. Without either
+    to compare, assume the same turn (the caller then fails closed)."""
     users = [m for m in incoming if m["role"] == "user"]
     if not origins or not users:
         return True
+    kept = [len(origin) for origin in origins if origin and same_history(origin, incoming[:len(origin)])]
+    if kept:
+        return any(all(m["role"] != "user" for m in incoming[size:]) for size in kept)
     return any(origin and origin[-1] == users[-1] for origin in origins)
 
 

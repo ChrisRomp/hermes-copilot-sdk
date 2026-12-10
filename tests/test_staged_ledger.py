@@ -7,9 +7,10 @@ import pytest
 from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
-from copilot_sdk.registry import _round_matches, _settled_round
+from copilot_sdk.reconcile import EVICTED_IMAGE
+from copilot_sdk.registry import _round_matches, _same_turn, _settled_round
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
-from test_handback import FUSION, USER, event, run
+from test_handback import COMPACTED_HEAD, FUSION, USER, event, run
 
 TOOLS = ("fixture_lookup",)
 ANSWER = [event("assistant.message", content="Done."), event("session.idle")]
@@ -154,3 +155,40 @@ async def test_a_nudge_that_ends_empty_again_refreshes_its_ledger(monkeypatch):
     done = await run(reg, [USER, assistant, *replies], config=FUSION, tools=TOOLS, ticket=_fusion())
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1 and wire.calls[-1][1]["messages"] == []
+
+
+# --- a new user turn after a preserved opening ---------------------------------
+
+@pytest.mark.asyncio
+async def test_a_new_turn_repeating_the_prompt_supersedes_the_ledger():
+    # The same prompt again, after the settled turn kept as history, with a
+    # fresh batch: a new turn, not the settled turn's lost state.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    done = await run(reg, [USER, assistant, *replies, USER, *ELSEWHERE], config=FUSION, tools=TOOLS,
+                     ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
+    assert wire.calls[-1][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_changed_batch_after_compression_still_fails_closed():
+    # Compression keeps no opening as a prefix: the turn's last user message decides.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")])
+    with pytest.raises(CopilotError, match="do not match a live SDK pause"):
+        await run(reg, [*COMPACTED_HEAD, *ELSEWHERE], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
+def test_same_turn_detects_a_user_row_after_a_preserved_opening():
+    call = {"id": "c0", "type": "function", "function": {"name": "fixture_lookup", "arguments": "{}"}}
+    shot = {"role": "tool", "tool_call_id": "c0", "content": "shot", "images": (("d0", "image/png", 3),)}
+    evicted = {"role": "tool", "tool_call_id": "c0", "content": "shot\n" + EVICTED_IMAGE}
+    earlier = [{"role": "user", "content": "Look"}, {"role": "assistant", "content": "", "tool_calls": [call]}]
+    origins = ([*earlier, shot, USER],)
+    # Hermes's send path evicted the earlier image: still the preserved opening.
+    assert _same_turn(origins, [*earlier, evicted, USER, *ELSEWHERE])
+    assert not _same_turn(origins, [*earlier, evicted, USER, *ELSEWHERE, USER, *ELSEWHERE])
+    # Rewritten (compressed) history: the last user message decides.
+    assert _same_turn(origins, [*COMPACTED_HEAD, *ELSEWHERE])
+    assert not _same_turn(origins, [*COMPACTED_HEAD[:-1], NEXT, *ELSEWHERE])
