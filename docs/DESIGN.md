@@ -156,8 +156,11 @@ live-session guards stay:
   call, a fallback model, a resume that fell back to a rebuild, an empty-stop
   retry): each continuation carries the requests that opened the turn
   (`Live.origins`), so the original request is still refused while any pause
-  of the turn waits. Once the turn's pause is cancelled, lost or ends, the
-  same request is a new one;
+  of the turn waits. If a turn exceeds the eight-opening limit, a prompt
+  cannot be distinguished from a retry of a forgotten opening. Requests
+  ending in a user message then get `copilot_tool_pause_waiting`, including
+  genuine new prompts, until the pause is answered, cancelled or lost.
+  The exact tool hand-back still works; no fence survives the pause;
 - cleanup of a dropped handle (abort, disconnect and delete, each bounded)
   runs in its own task (`Registry.discard`). Cancelling the request that
   started it (a superseded or interrupted request, a collector) doesn't cut it
@@ -209,14 +212,105 @@ results and isn't an exact live hand-back:
   accepted round and the turn's origins), which outlives the session state: a
   collected idle state or a refusal doesn't discard it, so a repeated nudge is
   judged, and refused, the same way. It ends with the session's next request
-  that isn't that nudge, or when the plugin closes.
+  that isn't that nudge, or when the plugin closes. Ledgers are bounded:
+  collection drops one older than the idle session TTL (30 minutes by
+  default) and keeps at most 256, oldest dropped first, and recording a
+  ledger bounds the count again at once (a ledger a request owns, such as
+  the one just recorded, is never dropped); session-limit
+  pressure alone never drops one. A request arriving after its ledger's TTL
+  reads it as absent though no collection has run since: admission drops
+  it as collection would, before anything reads it. The TTL is judged
+  against the time the request was admitted, before it waits for an
+  evicted handle's cleanup: a ledger live then stays for its decision.
+  A ledger ages from the turn's last request:
+  a nudge that ends empty again refreshes it, as it does the session, and
+  hands it the origins that nudge carried (a nudge over compressed history
+  adds that history's opening), keeping the round first accepted. A turn
+  keeps its latest 8 origins, one per rewrite of its opening (a repeat adds
+  none): Hermes v0.23.2 caps the empty-response retries of one streak but
+  neither a turn's rewrites nor its iterations. A turn that dropped older
+  origins refuses, never reads as a new turn, a batch its kept origins don't
+  place in it. A
+  dropped ledger takes its decision with it: the live session's settled round
+  is retired too, so a retry after its ledger expired or was evicted is
+  handled with no live tool round, never judged against the live copy. A
+  batch that doesn't match the round is refused as lost state only within
+  the same turn: the request keeps the history that opened the turn as its
+  prefix with no user message after it, or, when compression rewrote that
+  history, its last user message is the one that opened the turn
+  (compression keeps it). Both comparisons read a user or tool row through
+  dropped images (removed, or replaced by Hermes's eviction, compression or
+  image-rejection stand-in wherever the image part sat: before, between or
+  after the row's text), as Hermes resends a turn without images after a
+  model rejects them; only those stand-ins (at most one per image) may
+  differ, and the row's text must otherwise be unchanged. A non-data image
+  is the `[Image URL: …]` line canonical() wrote for it, so that line may go
+  or become a stand-in too. A user row compares as canonical() trims it,
+  after the stand-ins go: a stand-in that now comes first leaves the
+  indentation the original row's first line had trimmed off. The round itself still compares its images,
+  so such a retry is refused as lost state, never handled as a new turn
+  that skips the sign-in check. Reading a row through stand-ins is
+  bounded: the row's text lines (blanks, stand-ins and `[Image URL: …]`
+  lines aside) must equal the known row's before any search (each row's
+  text is split and projected once per decision, so comparing one prompt
+  with many openings costs history plus prompt, not their product), and the
+  search, which can pair a run of stand-ins with a run of URL lines every
+  way, shares one budget per decision across every row, origin and check
+  it reads: 65,536 states, plus 4 per line of each row searched (a hundred
+  adjacent URL images take about 20,000 at most, so the floor holds three
+  such near misses or one of 180; text takes about one per line, which the
+  per-line share covers however many rows and origins are read, and a
+  matching copy of that hundred-image row about 200). The budget
+  is made per decision, never shared between requests. A decision stopped
+  there decides nothing: the request is refused under
+  the ledger (a changed sign-in first, else as lost state), never handled
+  as a new turn. The sign-in check doesn't depend on how the
+  turn reads, either: a request ending with the round, or with a copy of it
+  whose images Hermes dropped or replaced by those stand-ins (the final
+  result may carry the nudge), is checked against the ledger's sign-in
+  first. A changed sign-in, or one with no recorded grant, refuses it even
+  when it reads as a new turn; a pass leaves the reading as it is (only a
+  new turn ends the ledger). One turn-boundary rule decides, checked
+  before the round is matched: a user row after the turn's opening (kept
+  as a prefix) or, with no opening kept, after the last copy of the
+  accepted round's declaration begins a new turn (Hermes adds a user row
+  only to open a turn; a steer rides on a tool result; compression may
+  keep an earlier turn's identical declaration, followed by the user row
+  that opened this one), even when the request ends with a copy of the round (a later
+  turn can reuse its IDs, arguments and results). Compression's standalone
+  summary is not a user row here: Hermes v0.23.2 may insert it as one,
+  marked by its summary prefix and end marker (a summary merged into a real
+  row leaves that row's text, so it still counts). When Hermes restates
+  the active request, its `[STILL IN PROGRESS — …]` header starts a new
+  user row or follows the end marker on a user-role summary. If that is
+  the latest user message (ignoring standalone summaries), treat it as a
+  continuation, not a new turn: the ledger still checks the round and
+  sign-in. A real user message after it is judged normally.
+  When the last copy of
+  the declaration isn't the request's final one and the last user row after
+  it is the settled turn's opening (compression may keep other turns
+  between them), the request can't be told from that
+  turn with its declaration edited: it reads as the same turn, and its
+  batch is refused as lost state. The cost: a compressed new turn that
+  repeats the prompt verbatim after an identical earlier declaration is
+  refused rather than handled statelessly. An opening of images only is
+  compared as it is, which compression keeps (its images possibly replaced
+  by stand-ins), and, because Hermes's image-rejection retry deletes a user
+  row left with no parts, also by the user row before it (fail closed: a
+  new turn opened by images only, deleted the same way, reads as this one).
+  With no opening kept, a
+  request ending with the round is its retry (an identical earlier round
+  can't be told from it; the sign-in check decides). A batch from another turn (a new
+  user turn, even one repeating the prompt, or a Hermes fork sharing the
+  session ID such as a background review or `/btw`) finds the ledger stale:
+  it is dropped and the request is handled with no live tool round, below.
 - **No live tool round.** Rebuild from the request's history. This includes
   a retry after any other [empty ending after a tool
   round](#an-empty-ending-after-a-tool-round) (a fixed model, Fusion Single),
   which keeps no ledger.
 
-A genuine new user turn supersedes a pause: the paused session is aborted and
-the prompt runs as a new turn. An identical retry of the request that opened a
+With all openings retained, a genuine new user turn supersedes a pause: the
+paused session is aborted and the prompt runs as a new turn. An identical retry of the request that opened a
 still-live or suspended pause is refused instead
 ([waiting pauses](#waiting-pauses)). Once the pause is cancelled, refused or
 lost, the same prompt is a new request again: no fence outlives the pause.
@@ -636,7 +730,7 @@ The Cancelled and Failed rows apply to every Fusion route, not only staged ones:
 
 A routing-mode turn that ends with buffered, unattributed output and no tools also returns the empty message; the buffered bytes are discarded. So does a routing-mode turn past a tool round (after a hand-back, or a continuation over imported tool results) that goes straight to idle with no message at all, and it keeps its ledger like any routing no-answer ending; with no tool round yet, that bare idle stays `empty_response` (503). A replacement session continuing over imported tool results sends no new user prompt and need not receive a new routing event. It can return its root answer without one; an explicit Fusion route still controls how output is attributed.
 
-If Hermes nudges after one of these empty stops (staged or routing, not [Single's or a fixed model's empty ending after a tool round](#an-empty-ending-after-a-tool-round), which keeps no ledger) by appending a reminder to the last tool result, the SDK turn has already settled. For the same sign-in, on any model or Fusion tier, the plugin imports the matching completed tool batch as history and continues in a fresh session. It does not hand the results back again or execute the recorded calls. Because that opens a replacement SDK session, a native credential needs a recorded grant, as for any carried pause (`registry._same_grant`). Without one, the retry fails closed with "the Copilot sign-in has no recorded grant" (sign in again), and nothing is created or sent. An unchanged explicit token continues. The round's ledger stays until that grant decision is made: collecting the idle state doesn't drop it, and a refusal keeps it, so a repeat is refused again rather than rebuilt statelessly ([lost live state](#lost-live-state)).
+If Hermes nudges after one of these empty stops (staged or routing, not [Single's or a fixed model's empty ending after a tool round](#an-empty-ending-after-a-tool-round), which keeps no ledger) by appending a reminder to the last tool result, the SDK turn has already settled. For the same sign-in, on any model or Fusion tier, the plugin imports the matching completed tool batch as history and continues in a fresh session. It does not hand the results back again or execute the recorded calls. Because that opens a replacement SDK session, a native credential needs a recorded grant, as for any carried pause (`registry._same_grant`). Without one, the retry fails closed with "the Copilot sign-in has no recorded grant" (sign in again), and nothing is created or sent. An unchanged explicit token continues. The round's ledger stays until that grant decision is made: collecting the idle state doesn't drop it, and a refusal keeps it, so a repeat is refused again rather than rebuilt statelessly ([lost live state](#lost-live-state)). If the nudged continuation also ends with a no-answer stop, the ledger keeps the round first accepted, not its nudged copy: Hermes's following retry drops the reminder and still matches it, so it is rebuilt the same way (another empty stop or an answer) instead of failing as lost state. The match compares the whole round, the assistant declaration (its text as well as its calls) and images included, after the same normalization as any request row (reasoning and other metadata dropped, a `None` content read as empty): only the last result's text may differ, and only by the appended reminder, so a retry whose declaration text or images differ is not that round and fails closed.
 
 Withheld provisional or review output is discarded and is never by itself a reason for 422; neither is a missing `fusion_completed`. The 422 is terminal (`format_error`). Neither the plugin nor its error hints may auto-resend, or rebuild and resend, after it, because tools may already have run during the turn. `tests/test_fusion_no_answer.py` covers each row with synthetic event sequences, including a cancel with no `fusion_completed` and a completed commit with no root answer.
 

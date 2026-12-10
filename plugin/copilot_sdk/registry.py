@@ -9,8 +9,8 @@ from . import copies
 from .errors import (TIMEOUT_CODES, CopilotError, DeletedCancelled, HeldCancelled, PendingRejected, SessionDeleted,
                      SessionHeld, handback_failed, handback_timeout, map_error, pause_waiting, session_held,
                      session_limit, timeout_detail)
-from .reconcile import (Action, Decision, arguments, binary_results, blobs, canonical, json_text, reconcile,
-                        same_history, tool_reply)
+from .reconcile import (EVICTED_IMAGE, Action, Decision, arguments, binary_results, blobs, canonical, json_text,
+                        reconcile, retired, same_history, tool_reply)
 from .redact import describe
 from .turn import Turn
 
@@ -32,6 +32,22 @@ _CLEANUP_WAIT = 45
 # held when cancellation tried to delete it stays as it is; the watchdog asks
 # again at most this often (its session's next request asks at once).
 _HELD_RECHECK = 30
+
+# Fusion empty-stop ledgers (docs/DESIGN.md#lost-live-state) expire with the
+# idle session TTL and are capped at this many, oldest first. Independent of
+# the session limit: session pressure alone never drops a ledger.
+_LEDGER_LIMIT = 256
+
+# The most origins a Hermes turn keeps (_carry), the latest. Each past the
+# first needs another rewrite of the turn's opening (compression, a split
+# bundled call, a fallback model; a repeat adds none), and Hermes v0.23.2
+# caps neither a turn's rewrites nor its iterations. Past it a request the
+# kept ones don't place in the turn is refused, never read as a new turn.
+_ORIGIN_LIMIT = 8
+
+
+class _Origins(tuple):
+    """A Hermes turn's latest origins, older ones dropped past _ORIGIN_LIMIT."""
 
 
 def interrupted(ticket):
@@ -69,6 +85,9 @@ class Live:
     continuation rebuilt on rewritten history (compression, a split bundled
     call, a fallback model) carries them over, so a retry of the original
     request is still recognised while the turn waits (``_repeats_pause``).
+    The latest ``_ORIGIN_LIMIT`` are kept (``_carry``); a settled turn that
+    dropped older ones refuses a batch the kept ones don't place in it. A
+    waiting pause with dropped origins refuses user prompts until it ends.
 
     ``abandoned``: the pause is being abandoned (superseded, refused,
     cancelled, invalidated, lost) and an abort or disconnect may already have
@@ -142,7 +161,9 @@ class Registry:
         # origins. It decides Hermes's nudged retry of that round and outlives
         # the SDK session (collected, or dropped by a refusal) until the next
         # request of the session is sent, so neither memory pressure nor a
-        # refusal turns the retry stateless (past the grant gate).
+        # refusal turns the retry stateless (past the grant gate). Each also
+        # records when it was made: collect() expires it with the idle session
+        # TTL and caps their number (_prune_ledgers).
         self._ledgers = {}
         # Session IDs a dead runtime generation left in the shared home with
         # nothing to resume them; deleted once a live runtime can do it.
@@ -508,6 +529,41 @@ class Registry:
             if state and _collectable(state) and state.touched == touched and key not in self._owners:
                 del self.sessions[key]
                 await self._close(key, state)
+        self._prune_ledgers(exclude)
+
+    def _prune_ledgers(self, exclude=None):
+        """Bound the Fusion empty-stop ledgers: drop one older than the idle
+        session TTL, then the oldest past _LEDGER_LIMIT. Run by every
+        collection and right after a ledger is recorded, so only ledgers
+        requests own can hold the count past the cap. Never the
+        excluded key or one a request owns: its decision may be in progress.
+        A dropped ledger's decision goes with it: its live session's settled
+        round is retired too, so a retry of that turn is handled statelessly
+        rather than judged against the live (possibly hinted) copy."""
+        expired_before = monotonic() - self.ttl
+        for key, ledger in sorted(self._ledgers.items(), key=lambda item: _recorded(item[1])):
+            if key == exclude or key in self._owners:
+                continue
+            if _recorded(ledger) < expired_before or len(self._ledgers) > _LEDGER_LIMIT:
+                self._drop_ledger(key)
+
+    def _expire_ledger(self, key, admitted):
+        """Treat *key*'s ledger already past the idle session TTL when its
+        request was admitted (*admitted*, read before any await) as absent
+        though no collection has dropped it yet (collection spares a key its
+        request owns): dropped as _prune_ledgers drops one, its live settled
+        round retired, so the request is handled statelessly. A ledger live
+        at admission stays for that request's decision, however long the
+        cleanup wait before it (_settled) takes."""
+        if (ledger := self._ledgers.get(key)) is not None and _recorded(ledger) < admitted - self.ttl:
+            self._drop_ledger(key)
+
+    def _drop_ledger(self, key):
+        del self._ledgers[key]
+        if (state := self.sessions.get(key)) is not None and _settled_round(state) is not None:
+            # Each round's finish sets no_answer afresh; clearing it only
+            # retires _settled_round (and the turn's origins).
+            state.turn.no_answer = False
 
     async def close(self):
         if self._collection is not None:
@@ -526,8 +582,12 @@ class Registry:
         if key in self._owners:
             raise handback_failed("another request owns this Hermes session")
         owner = self._admit(key)
+        # Read before any await: the ledger's TTL is judged at admission, so
+        # the cleanup wait (_settled) can't expire a ledger live then.
+        admitted = monotonic()
         try:
             await self._settled(key, ticket)
+            self._expire_ledger(key, admitted)
             return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
                                    display_names=display_names, media=media)
         except SessionHeld:
@@ -626,6 +686,9 @@ class Registry:
             # with them as history and send empty, or refuse (before a discard
             # clears the pause they are checked against).
             why, refusal = recovery(state, config, incoming, self._ledgers.get(key))
+            if why == _NEW_TURN:
+                # The stale turn's origins don't carry into this one.
+                _origins = ()
         continuation = _continuation or why is not None
         # Hermes's nudged retry of a settled Fusion round: its ledger stays
         # until this continuation is sent.
@@ -748,8 +811,22 @@ class Registry:
             state.known = [*incoming, canonical(response.choices[0].message.model_dump(exclude_none=True))]
             state.pending = {p.hermes_id: p for p in pending}
             if (accepted := _settled_round(state)) is not None:
-                # The decision on Hermes's nudged retry outlives this state.
-                self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins)
+                # The decision on Hermes's nudged retry outlives this state. A
+                # nudge that settles empty again keeps the round first
+                # accepted, not its hinted copy: Hermes's next retry drops the
+                # hint and is still that turn's round. The nudge is activity
+                # on that turn, so the ledger ages from it, like the session,
+                # and takes the origins it carried (a nudge over compressed
+                # history adds that history's opening).
+                if nudge and (ledger := self._ledgers.get(key)) is not None:
+                    self._ledgers[key] = (*ledger[:2], state.origins, monotonic())
+                else:
+                    self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins,
+                                          monotonic())
+                # This request's collection ran before the ledger was
+                # recorded: bound the count now (never this key, nor one a
+                # request owns), not at the next collection.
+                self._prune_ledgers(exclude=key)
             else:
                 self._ledgers.pop(key, None)
             if not pending:
@@ -918,13 +995,15 @@ class Registry:
 
 
 def _repeats_pause(state, incoming):
-    """Is *incoming* the request that opened *state*'s waiting pause, sent
-    again: its history up to and including the turn's user message, unchanged?
-    That is a retry of the paused turn, not a new one; a genuine new user turn
-    carries more (or other) history. A pause Hermes cancelled doesn't count."""
+    """Could this prompt repeat a live or suspended pause's opening? Match
+    the recorded opening histories when complete. Once one was dropped,
+    a different prompt can no longer prove a new turn. Hand-backs and
+    pauses Hermes cancelled are unaffected."""
     if (state is None or not state.pending or state.dirty or state.abandoned or interrupted(state.ticket)
             or not incoming or incoming[-1]["role"] != "user"):
         return False
+    if _dropped(state.origins):
+        return True  # Never discard the pause on a possible retry of a forgotten opening.
     users = [i for i, message in enumerate(state.known) if message["role"] == "user"]
     if users and len(incoming) == users[-1] + 1 and same_history(state.known[:len(incoming)], incoming):
         return True
@@ -932,6 +1011,11 @@ def _repeats_pause(state, incoming):
     # split bundled call, a fallback model) since it opened: the requests that
     # opened it still identify it.
     return any(same_history(origin, incoming) for origin in state.origins)
+
+
+def _recorded(ledger):
+    """When an empty-stop ledger was recorded (one without a time: long ago)."""
+    return ledger[3] if len(ledger) > 3 else float("-inf")
 
 
 def _turn_origins(state, ledger):
@@ -948,14 +1032,21 @@ def _turn_origins(state, ledger):
 
 def _carry(origins, incoming):
     """*origins* plus the request history that opened *incoming*'s turn (up
-    to and including its last user message)."""
+    to and including its last user message), the latest _ORIGIN_LIMIT kept
+    (_dropped tells when older ones were dropped)."""
     users = [i for i, message in enumerate(incoming) if message["role"] == "user"]
-    if not users:
-        return tuple(origins)
-    opening = [dict(message) for message in incoming[:users[-1] + 1]]
-    if any(same_history(origin, opening) for origin in origins):
-        return tuple(origins)
-    return (*origins, opening)
+    opening = [dict(message) for message in incoming[:users[-1] + 1]] if users else None
+    if opening is None or any(same_history(origin, opening) for origin in origins):
+        return origins if isinstance(origins, tuple) else tuple(origins)
+    carried = (*origins, opening)
+    if _dropped(origins) or len(carried) > _ORIGIN_LIMIT:
+        return _Origins(carried[-_ORIGIN_LIMIT:])
+    return carried
+
+
+def _dropped(origins):
+    """Has the turn dropped origins older than the ones *origins* keeps?"""
+    return isinstance(origins, _Origins)
 
 
 def _collectable(state):
@@ -1202,6 +1293,13 @@ def recovery(state, config, incoming, settled=None):
       accepted, under the same sign-in. *settled* is the registry's ledger of
       it, ``(fingerprint, accepted round, origins)``, which outlives the state
       (collected, or discarded by a refusal) until the next request is sent.
+      A request ending with the round, its images dropped or not
+      (_resembles_round), needs the ledger's sign-in however the turn reads.
+      Every row these checks read through its stand-ins draws on one budget
+      for the decision (_Walk); one that stops at it (_Undecided) refuses
+      the request under the ledger, never reading it as a new turn. So does
+      a request the kept origins don't place in the turn when the turn
+      dropped older ones (_ORIGIN_LIMIT).
     - No live tool round (never created, collected while idle, or discarded by
       a failure or cancellation): handled like any stateless provider. The
       request's history is the whole state; open_session validates its tool
@@ -1222,18 +1320,332 @@ def recovery(state, config, incoming, settled=None):
             return "Hermes split a bundled tool_call during a tool pause (split_bridge_batch)", None
         return None, _lost(state, config, incoming)
     if settled is None and (accepted := _settled_round(state)) is not None:
-        settled = (state.config.fingerprint, accepted)
+        settled = (state.config.fingerprint, accepted, state.origins)
     if settled is not None:
-        fingerprint, accepted = settled[:2]
-        if not _round_matches(accepted, incoming):
-            return None, _lost(state, config, incoming)
-        if reason := _grant_refusal(fingerprint, config.fingerprint):
-            return None, reason
-        return _EMPTY_STOP_RETRY, None
+        fingerprint, accepted, origins = settled[:3]
+        walk = _Walk()
+        try:
+            matched = _round_matches(accepted, incoming)
+            # The sign-in check doesn't wait on reading the turn: a request
+            # ending with the round (or a copy of it with its images dropped)
+            # needs the ledger's sign-in however the turn reads, so a misread
+            # turn can't carry the round past it. A pass keeps the reading.
+            if (matched or _resembles_round(accepted, incoming, walk=walk)) and (
+                    reason := _grant_refusal(fingerprint, config.fingerprint)):
+                return None, reason
+            if not _same_turn(origins, incoming, accepted, ends_with_round=matched, walk=walk):
+                if _dropped(origins):
+                    # An origin the turn dropped (_ORIGIN_LIMIT) may place
+                    # it in the turn: refused under the ledger (its sign-in
+                    # first), never read as a new turn.
+                    log.warning("Copilot SDK: refusing tool results after an empty Fusion stop: the turn's "
+                                "older origins were dropped (%d kept)", len(origins))
+                    return None, _grant_refusal(fingerprint, config.fingerprint) or _lost(state, config, incoming)
+                # Another turn's batch (a new user turn, or a Hermes fork
+                # sharing the session ID): the ledger is stale, not this turn's
+                # lost state or retry, even when it ends with a copy of the
+                # round (a later turn can reuse its IDs, arguments and
+                # results). Handled statelessly; its ledger ends.
+                return _NEW_TURN, None
+            if not matched:
+                return None, _lost(state, config, incoming)
+            return _EMPTY_STOP_RETRY, None
+        except _Undecided as exc:
+            # Rows too costly to read through their stand-ins: the request
+            # may be this turn's or end with its round, so it is refused
+            # under the ledger (its sign-in first), never read as a new turn.
+            log.warning("Copilot SDK: refusing tool results after an empty Fusion stop: %s", exc)
+            return None, _grant_refusal(fingerprint, config.fingerprint) or _lost(state, config, incoming)
     return "no live SDK pause holds these results", None
 
 
 _EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
+_NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
+
+
+def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False, walk=None):
+    """Is *incoming* in the turn opened by *origins* (the requests that opened
+    a settled Fusion turn), whose *accepted* round settled it? One rule: a
+    user row after the turn's opening or after its accepted round begins a
+    new turn (Hermes adds a user row only to open a turn; a steer rides on a
+    tool result), even one repeating the prompt.
+
+    A last user message restating the task after compaction (_restates_task)
+    is a continuation, not a new opening. Otherwise, when the request keeps
+    an opening as its prefix (images aside), that decides. With no opening
+    kept, as after compression, a user row after
+    the last copy of the accepted round's declaration ends the turn
+    (compression can rewrite the opening, not the rounds and user rows after
+    it, and may keep an earlier turn's identical declaration); else the last
+    user message must be the one an opening ended with (images aside):
+    compression keeps that message, while a new user turn or a Hermes fork
+    (background review, /btw) ends with another. A request ending with the
+    round itself (*ends_with_round*) is then its retry: an identical earlier
+    round can't be told from it, and the ledger's sign-in check decides.
+    Compression's standalone summary opens no turn (_opens_turn); an
+    opening of images only is compared as it is (compression may keep it)
+    and, as Hermes's image-rejection retry may delete it, by the user row
+    before it (_openings); an ambiguous declaration copy reads as the same
+    turn (_user_after). Without anything to compare, assume the same turn
+    (the caller then fails closed). Every row read through its stand-ins
+    spends the one *walk* budget of the decision (a fresh one when not
+    given); past it, _Undecided."""
+    walk = walk or _Walk()
+    # The latest user row, skipping standalone summaries. A restatement
+    # is positive evidence of continuation, not a new opening: check it
+    # before either a kept prefix or a declaration can suggest a boundary.
+    for user in reversed(incoming):
+        if user["role"] == "user" and _restates_task(user["content"]):
+            return True
+        if _opens_turn(user):
+            break
+    else:
+        return True
+    if not origins:
+        return True
+    kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)], walk=walk)]
+    if kept:
+        return any(not any(map(_opens_turn, incoming[size:])) for size in kept)
+    if ends_with_round:
+        return True
+    openings = [row for origin in origins for row in _openings(origin)]
+    if accepted and _user_after(accepted[0], incoming, openings, walk=walk):
+        return False
+    return any(_same_rows([row], [user], walk=walk) for row in openings)
+
+
+def _opens_turn(row):
+    """Can *row* open a Hermes turn? A user row, except the standalone
+    summary Hermes v0.23.2's compression inserts as one when the roles
+    around it ask for it (agent/context_compressor.py: SUMMARY_PREFIX, or
+    a legacy or historical prefix of the same family, through
+    _SUMMARY_END_MARKER). A summary merged into a real row ends with that
+    row's text, or starts with the merged-context header: still a turn's
+    row."""
+    if row["role"] != "user":
+        return False
+    text = row.get("content")
+    return not (isinstance(text, str) and text.startswith(_SUMMARY_PREFIXES) and text.endswith(_SUMMARY_END))
+
+
+_SUMMARY_PREFIXES = ("[CONTEXT COMPACTION \u2014 REFERENCE ONLY]", "[CONTEXT SUMMARY]:")
+_SUMMARY_END = "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
+# Hermes v0.23.2 agent/context_compressor.py: _INFLIGHT_TASK_REPLAY_HEADER.
+_REPLAY_HEADER = ("[STILL IN PROGRESS — this is the active request, restated after the compaction boundary "
+                  "because it was not finished yet. Continue it; do not start over.]\n")
+
+
+def _restates_task(text):
+    """The compressor prepends the header to a standalone replay or appends
+    it and the active task's text after a summary carrier's end marker."""
+    return text.startswith(_REPLAY_HEADER) or text.partition(_SUMMARY_END)[2].lstrip().startswith(_REPLAY_HEADER)
+
+
+def _openings(origin):
+    """The user rows a request can carry for the one *origin* ended with.
+    That row itself, which compression keeps (as it was, or with its images
+    replaced by stand-ins). When it holds images only (no text, or only
+    "[Image URL: ...]" lines), also the user row before it, and so on back
+    to one with text: Hermes's image-rejection retry deletes a user row left
+    with no parts (agent/message_sanitization.py,
+    _strip_images_from_messages). Each candidate can only read more
+    requests as the settled turn (fail closed)."""
+    users = [m for m in origin if _opens_turn(m)]
+    found = users[-1:]
+    while len(users) > 1 and _image_only(users[-1]):
+        users.pop()
+        found.append(users[-1])
+    return found
+
+
+def _image_only(row):
+    lines = [line for line in row["content"].split("\n") if line.strip()]
+    return (bool(row.get("images")) or bool(lines)) and all(map(_image_url_line, lines))
+
+
+def _user_after(row, incoming, openings=(), *, walk):
+    """Does a user row follow the last copy of *row* in *incoming*? Only the
+    last copy can be the accepted round's: compression may keep an earlier
+    turn that made the same declaration, and the user row after that older
+    copy is the one that opened the settled turn.
+
+    When that copy isn't the request's final declaration (the settled
+    turn's own came back edited) and the last user row after it is the
+    settled turn's opening (*openings*, images aside), the request can't be
+    told from that turn: it reads as the same turn, and an unmatched batch
+    is lost state. Compression may keep other turns between the old copy
+    and that opening. A new turn that repeats the prompt verbatim after an
+    identical earlier declaration, compressed so its opening isn't kept, is
+    refused for it rather than handled statelessly. Reading through
+    stand-ins spends the decision's *walk* budget."""
+    at = next((i for i in range(len(incoming) - 1, -1, -1) if same_history([row], [incoming[i]])), None)
+    if at is None:
+        return False
+    after = [m for m in incoming[at + 1:] if _opens_turn(m)]
+    final = next((i for i in range(len(incoming) - 1, -1, -1)
+                  if incoming[i]["role"] == "assistant" and incoming[i].get("tool_calls")), None)
+    if at != final and after and any(_same_rows([opening], after[-1:], walk=walk) for opening in openings):
+        return False
+    return bool(after)
+
+
+# What Hermes v0.23.2 leaves in a request copy in place of an image part it
+# drops: the send-path eviction (agent/context_compressor.py,
+# evict_stale_outbound_tool_images), compression's media strip
+# (_strip_historical_media) and the retry after a model rejects images
+# (agent/message_sanitization.py, _strip_images_from_messages, whose stand-in
+# fills a tool row left empty; its other rows just lose their image parts).
+# The first two replace each image part in place with a text part
+# (_replace_image_parts), so a stand-in can come first, between text parts
+# or last.
+_IMAGE_STAND_INS = (EVICTED_IMAGE, "[Attached image \u2014 stripped after compression]",
+                    "[image content removed \u2014 server does not support images]")
+
+
+def _same_rows(known, incoming, *, walk=None):
+    """same_history for turn identity: a row may also come back without its
+    images, each dropped or replaced by one of Hermes's stand-ins. Turn
+    identity only: a round still compares its images (_round_matches).
+    Raises _Undecided when reading rows through their stand-ins runs past
+    the decision's *walk* budget (_strips_to; a fresh one when not given)."""
+    walk = walk or _Walk()
+    return len(known) == len(incoming) and all(a == b or retired(a, b) or _imageless(a, b, walk=walk)
+                                               for a, b in zip(known, incoming))
+
+
+def _imageless(known, row, *, walk, suffix=False):
+    """Is *row* the user or tool row *known* with its images gone, each
+    dropped or replaced in place by one of Hermes's stand-ins? canonical()
+    joins a row's parts with newlines, so a stand-in is a whole line where
+    its image was, and a non-data image is a whole "[Image URL: ...]" line
+    of the known text (it has no images entry). Removing at most one
+    stand-in per image, and any of the known image-URL lines, must leave
+    the same text (for a user row, the same once trimmed, as canonical()
+    trims it: a stand-in can put the known text's trimmed indentation back
+    inside the row). A line the known text has is kept, even one that
+    reads like a stand-in; any other change is another row. With *suffix*,
+    the row's text may also go on after the known text (Hermes's nudge on a
+    final result)."""
+    if (row.get("role") not in {"user", "tool"} or row.get("role") != known.get("role") or row.get("images")
+            or row.get("tool_call_id") != known.get("tool_call_id")):
+        return False
+    want = walk.read(known["content"])[0]
+    if not known.get("images") and not any(map(_image_url_line, want)):
+        return False
+    return _strips_to(row["content"], known["content"], len(known.get("images", ())),
+                      trim=row["role"] == "user", walk=walk, suffix=suffix)
+
+
+def _image_url_line(line):
+    """A line canonical() wrote for a non-data image part."""
+    return line.startswith("[Image URL: ") and line.endswith("]")
+
+
+def _text_lines(lines):
+    """The lines _strips_to may keep, trimmed: blanks, stand-ins and
+    image-URL lines left out. The walk pairs only lines that trim to the
+    same text and leaves out only lines these drop, so a row's text lines
+    must equal the known text's (or begin with them, for a suffix)."""
+    return [text for line in lines
+            if (text := line.strip()) and text not in _IMAGE_STAND_INS and not _image_url_line(text)]
+
+
+class _Undecided(Exception):
+    """A row comparison stopped at its budget (_strips_to): whether the row
+    is the known one is unknown. recovery() refuses the request."""
+
+
+# The stand-in walk budget (_Walk). A run of k stand-ins against k URL lines
+# pairs every way: up to about k² states, 2k² after a line of text (k = 100:
+# about 20,000; the floor holds one k = 180, or three k = 100 near misses).
+# Text walks line for line, about one state per line of the two lists, so
+# each walked row adds four times what it needs and text alone never
+# reaches the floor, however many rows and origins a decision reads.
+_WALK_STATES = 1 << 16
+_WALK_PER_LINE = 4
+
+
+class _Walk:
+    """The stand-in walk budget of one recovery decision, shared by every
+    row it reads through its stand-ins (_strips_to), across all origins and
+    checks: _WALK_STATES for the decision, plus _WALK_PER_LINE per line of
+    each row walked. Past it, the decision is undecided (_Undecided). Made
+    per decision (recovery), never shared between requests. It also keeps
+    each row text's lines (read), so a decision comparing one prompt with
+    many openings splits and projects it once: work grows with history
+    plus prompt, not their product."""
+
+    __slots__ = ("allowed", "spent", "_read")
+
+    def __init__(self):
+        self.allowed, self.spent, self._read = _WALK_STATES, 0, {}
+
+    def read(self, text):
+        """*text*'s lines and their _text_lines, made once per decision."""
+        got = self._read.get(text)
+        if got is None:
+            lines = text.split("\n")
+            got = self._read[text] = (lines, _text_lines(lines))
+        return got
+
+
+def _strips_to(row, known, images, *, trim, walk, suffix=False):
+    """Can the row text *row* be the known text *known* once Hermes's
+    stand-ins are removed from its lines and image-URL lines from the known
+    one's (at most one stand-in per image: per data image, plus per URL line
+    gone), comparing the two as canonical() would join them (trimmed, with
+    *trim*)? *suffix* lets the row go on after the known text's last line.
+
+    A walk over both line lists, not a greedy scan: with trimming, which
+    line a stand-in replaced changes what the rest must equal. Its states
+    (row line, known line, stand-ins removed, URL lines dropped, phase)
+    follow the two lists line for line, except where a run of stand-ins
+    meets a run of URL lines (or, trimming, of edge blanks): those pair
+    every way, so the walk can grow with the square of a run. The lines
+    it can keep must agree first (_text_lines, read once per row text for
+    the decision: _Walk.read), which tells most other rows apart before any
+    walk; each walk adds its lines' share to the decision's
+    *walk* budget and spends one per state, and past it the walk stops
+    undecided (_Undecided). Phase 0 has kept nothing yet, so
+    blank lines and a line's indentation still fall to trimming; phase 1
+    compares lines exactly; phase 2 has kept the last line, so only
+    trailing blanks, stand-ins and URL lines remain."""
+    (lines, have), (want, need) = walk.read(row), walk.read(known)
+    if (have[:len(need)] if suffix else have) != need:
+        return False
+    n, m, urls = len(lines), len(want), sum(map(_image_url_line, want))
+    walk.allowed += _WALK_PER_LINE * (n + m)
+    todo, seen = [(0, 0, 0, 0, 0)], set()
+    while todo:
+        state = todo.pop()
+        i, j, removed, dropped, phase = state
+        if state in seen or removed > images + urls:
+            continue
+        seen.add(state)
+        walk.spent += 1
+        if walk.spent > walk.allowed:
+            raise _Undecided(f"the row comparisons passed their {walk.allowed} states")
+        if removed <= images + dropped and (
+                (i == n or suffix) and j == m
+                # An empty text is one empty line or none.
+                or phase == 0 and (i == n and j == m - 1 and want[j] == "" or j == m and i == n - 1 and lines[i] == "")):
+            return True
+        if i < n and lines[i] in _IMAGE_STAND_INS:
+            todo.append((i + 1, j, removed + 1, dropped, phase))
+        if j < m and _image_url_line(want[j]):
+            todo.append((i, j + 1, removed, dropped + 1, phase))
+        if trim and phase != 1:
+            if i < n and not lines[i].strip():
+                todo.append((i + 1, j, removed, dropped, phase))
+            if j < m and not want[j].strip():
+                todo.append((i, j + 1, removed, dropped, phase))
+        if i < n and j < m and phase != 2:
+            line, known = (lines[i].lstrip(), want[j].lstrip()) if trim and phase == 0 else (lines[i], want[j])
+            if line == known:
+                todo.append((i + 1, j + 1, removed, dropped, 1))
+            if trim and line.rstrip() == known.rstrip():
+                todo.append((i + 1, j + 1, removed, dropped, 2))
+    return False
 
 
 def _settled_round(state):
@@ -1275,14 +1687,34 @@ def _empty_stop_shape(state, config, incoming):
 
 def _round_matches(accepted, incoming):
     """Does *incoming* end with the *accepted* round, its final result
-    possibly extended by Hermes's nudge?"""
+    possibly extended by Hermes's nudge? Every row compares whole (the
+    assistant declaration included, images too); the final result's text
+    may only gain the nudge suffix. Hermes's nudge decorates only that
+    outgoing result: the declaration resends as the row it stored, and
+    canonical() drops what it may add (reasoning, metadata)."""
     if len(incoming) < len(accepted):
         return False
     retry = incoming[-len(accepted):]
-    return (retry[0].get("tool_calls") == accepted[0]["tool_calls"]
-            and same_history(accepted[1:-1], retry[1:-1])
-            and retry[-1].get("tool_call_id") == accepted[-1]["tool_call_id"]
-            and retry[-1]["content"].startswith(accepted[-1]["content"]))
+    last, final = retry[-1], accepted[-1]
+    return (same_history(accepted[:-1], retry[:-1])
+            and isinstance(last.get("content"), str) and last["content"].startswith(final["content"])
+            and same_history([final], [dict(last, content=final["content"])]))
+
+
+def _resembles_round(accepted, incoming, *, walk):
+    """Does *incoming* end with a copy of the *accepted* round whose images
+    Hermes dropped or replaced by its stand-ins (_same_rows), the final
+    result possibly extended by Hermes's nudge? It only decides whether the
+    ledger's sign-in check applies: a request this close to the round is
+    checked even when it reads as a new turn. It never makes a batch the
+    round's retry; _round_matches still compares images for that.
+    Reading through stand-ins spends the decision's *walk* budget."""
+    if len(incoming) < len(accepted):
+        return False
+    retry = incoming[-len(accepted):]
+    return (_same_rows(accepted[:-1], retry[:-1], walk=walk)
+            and (_round_matches(accepted[-1:], retry[-1:])
+                 or _imageless(accepted[-1], retry[-1], walk=walk, suffix=True)))
 
 
 def for_adapter(adapter):
