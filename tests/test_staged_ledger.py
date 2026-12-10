@@ -15,7 +15,7 @@ from copilot_sdk.facade import _Ticket
 from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
 from copilot_sdk.registry import _round_matches, _same_rows, _same_turn, _settled_round, recovery
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
-from test_handback import COMPACTED_HEAD, FUSION, GRANTLESS, NUDGE, USER, event, run
+from test_handback import COMPACTED_HEAD, EXPLICIT, FUSION, GRANTLESS, NUDGE, USER, event, run
 from test_vision import image_part, png
 
 TOOLS = ("fixture_lookup",)
@@ -198,12 +198,25 @@ async def test_a_new_turn_reusing_the_round_is_not_its_retry():
     # CCR r4867614699: a later user turn reuses the round's IDs, arguments
     # and results, so the request ends with a copy of the accepted round. The
     # preserved opening with a user row after it marks a new turn: handled
-    # statelessly, not refused under the old ledger's sign-in check.
-    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER, cred=GRANTLESS)
-    done = await run(reg, [USER, assistant, *replies, NEXT, assistant, *replies], cred=GRANTLESS,
-                     config=replace(FUSION, fingerprint=GRANTLESS.fingerprint), tools=TOOLS, ticket=_fusion())
+    # statelessly, not as the settled round's retry.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    done = await run(reg, [USER, assistant, *replies, NEXT, assistant, *replies], config=FUSION, tools=TOOLS,
+                     ticket=_fusion())
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
+
+
+@pytest.mark.asyncio
+async def test_a_new_turn_ending_with_the_round_still_needs_the_ledgers_sign_in():
+    # CCR round 4: the sign-in check doesn't wait on reading the turn. A
+    # request ending with the settled round is refused under a sign-in with
+    # no recorded grant even when it reads as a new turn, so a turn misread
+    # can never carry the round past the check.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER, cred=GRANTLESS)
+    with pytest.raises(CopilotError, match="no recorded grant"):
+        await run(reg, [USER, assistant, *replies, NEXT, assistant, *replies], cred=GRANTLESS,
+                  config=replace(FUSION, fingerprint=GRANTLESS.fingerprint), tools=TOOLS, ticket=_fusion())
+    assert len(wire.replies) == 1 and _creates(wire) == 1
 
 
 @pytest.mark.asyncio
@@ -463,3 +476,31 @@ def test_an_indented_image_first_retry_after_compression_fails_closed():
     shot = _without_images(result, "shot\n[Attached image \u2014 stripped after compression]" + NUDGE)
     assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], opening, declaration, shot],
                     _settled(accepted, [known])) == LOST
+
+
+# --- the sign-in check doesn't depend on reading the turn ------------------------
+
+def test_the_sign_in_check_covers_a_request_ending_with_the_settled_round():
+    # CCR round 4 (common root): every turn misread used to skip the
+    # ledger's sign-in check. A request ending with the settled round, even
+    # with its images stripped, is checked however the turn reads; a pass
+    # keeps the classification.
+    declaration, result = accepted = _round("d1")
+    stripped = _without_images(result, "shot\n" + STRIPPED_TOOL + NUDGE)
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    grantless = (GRANTLESS.fingerprint, accepted, ([USER],))
+    no_grant = replace(FUSION, fingerprint=GRANTLESS.fingerprint)
+    for last in (result, stripped):
+        new_turn = [USER, declaration, result, NEXT, declaration, last]
+        assert recovery(None, FUSION, new_turn, _settled(accepted, [USER])) == (registry_module._NEW_TURN, None)
+        assert recovery(None, signed_out, new_turn, _settled(accepted, [USER])) == (
+            None, "the Copilot sign-in changed during a tool pause")
+        assert recovery(None, no_grant, new_turn, grantless) == (None, registry_module._NO_GRANT)
+    # A request that doesn't end with the round keeps the stateless path.
+    elsewhere = [USER, declaration, result, NEXT, *ELSEWHERE]
+    assert recovery(None, signed_out, elsewhere, _settled(accepted, [USER])) == (registry_module._NEW_TURN, None)
+    # The resemblance is for the sign-in check only: images still decide the round.
+    assert not _round_matches(accepted, [USER, declaration, stripped])
+    assert recovery(None, FUSION, [USER, declaration, stripped], _settled(accepted, [USER])) == LOST
+    assert recovery(None, signed_out, [USER, declaration, stripped], _settled(accepted, [USER])) == (
+        None, "the Copilot sign-in changed during a tool pause")

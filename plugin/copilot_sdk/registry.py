@@ -1246,6 +1246,8 @@ def recovery(state, config, incoming, settled=None):
       accepted, under the same sign-in. *settled* is the registry's ledger of
       it, ``(fingerprint, accepted round, origins)``, which outlives the state
       (collected, or discarded by a refusal) until the next request is sent.
+      A request ending with the round, its images dropped or not
+      (_resembles_round), needs the ledger's sign-in however the turn reads.
     - No live tool round (never created, collected while idle, or discarded by
       a failure or cancellation): handled like any stateless provider. The
       request's history is the whole state; open_session validates its tool
@@ -1270,6 +1272,13 @@ def recovery(state, config, incoming, settled=None):
     if settled is not None:
         fingerprint, accepted, origins = settled[:3]
         matched = _round_matches(accepted, incoming)
+        # The sign-in check doesn't wait on reading the turn: a request
+        # ending with the round (or a copy of it with its images dropped)
+        # needs the ledger's sign-in however the turn reads, so a misread
+        # turn can't carry the round past it. A pass keeps the reading.
+        if (matched or _resembles_round(accepted, incoming)) and (
+                reason := _grant_refusal(fingerprint, config.fingerprint)):
+            return None, reason
         if not _same_turn(origins, incoming, accepted, ends_with_round=matched):
             # Another turn's batch (a new user turn, or a Hermes fork
             # sharing the session ID): the ledger is stale, not this turn's
@@ -1279,8 +1288,6 @@ def recovery(state, config, incoming, settled=None):
             return _NEW_TURN, None
         if not matched:
             return None, _lost(state, config, incoming)
-        if reason := _grant_refusal(fingerprint, config.fingerprint):
-            return None, reason
         return _EMPTY_STOP_RETRY, None
     return "no live SDK pause holds these results", None
 
@@ -1476,6 +1483,20 @@ def _round_matches(accepted, incoming):
     return (same_history(accepted[:-1], retry[:-1])
             and isinstance(last.get("content"), str) and last["content"].startswith(final["content"])
             and same_history([final], [dict(last, content=final["content"])]))
+
+
+def _resembles_round(accepted, incoming):
+    """Does *incoming* end with a copy of the *accepted* round whose images
+    Hermes dropped or replaced by its stand-ins (_same_rows), the final
+    result possibly extended by Hermes's nudge? It only decides whether the
+    ledger's sign-in check applies: a request this close to the round is
+    checked even when it reads as a new turn. It never makes a batch the
+    round's retry; _round_matches still compares images for that."""
+    if len(incoming) < len(accepted):
+        return False
+    retry = incoming[-len(accepted):]
+    return (_same_rows(accepted[:-1], retry[:-1])
+            and (_round_matches(accepted[-1:], retry[-1:]) or _imageless(accepted[-1], retry[-1], suffix=True)))
 
 
 def for_adapter(adapter):

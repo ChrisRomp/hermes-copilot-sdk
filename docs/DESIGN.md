@@ -232,7 +232,13 @@ results and isn't an exact live hand-back:
   after the stand-ins go: a stand-in that now comes first leaves the
   indentation the original row's first line had trimmed off. The round itself still compares its images,
   so such a retry is refused as lost state, never handled as a new turn
-  that skips the sign-in check. One turn-boundary rule decides, checked
+  that skips the sign-in check. The sign-in check doesn't depend on how the
+  turn reads, either: a request ending with the round, or with a copy of it
+  whose images Hermes dropped or replaced by those stand-ins (the final
+  result may carry the nudge), is checked against the ledger's sign-in
+  first. A changed sign-in, or one with no recorded grant, refuses it even
+  when it reads as a new turn; a pass leaves the reading as it is (only a
+  new turn ends the ledger). One turn-boundary rule decides, checked
   before the round is matched: a user row after the turn's opening (kept
   as a prefix) or, with no opening kept, after the last copy of the
   accepted round's declaration begins a new turn (Hermes adds a user row
