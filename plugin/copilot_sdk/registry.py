@@ -1313,8 +1313,11 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
     (background review, /btw) ends with another. A request ending with the
     round itself (*ends_with_round*) is then its retry: an identical earlier
     round can't be told from it, and the ledger's sign-in check decides.
-    Without anything to compare, assume the same turn (the caller then fails
-    closed)."""
+    Compression's standalone summary opens no turn (_opens_turn); an
+    opening of images only that Hermes's image-rejection retry deleted
+    gives way to the user row before it (_last_opening); an ambiguous
+    declaration copy reads as the same turn (_user_after). Without anything
+    to compare, assume the same turn (the caller then fails closed)."""
     users = [m for m in incoming if _opens_turn(m)]
     if not origins or not users:
         return True
