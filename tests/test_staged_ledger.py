@@ -704,6 +704,62 @@ def test_a_large_realistic_row_still_reads_through_its_stand_ins(row):
         assert _same_rows([known], [copy])
 
 
+def _near_miss(n):
+    # Text, then 120 image URLs (each origin its own): a copy with one
+    # stand-in too many agrees on its text, so it is walked through, and the
+    # walk pairs every stand-in with every URL line (2k² ≈ 29,000 states).
+    return canonical({"role": "user", "content": [_text("Compare these"), *(_url(n * 1000 + i) for i in range(120))]},
+                     {})
+
+
+def test_one_decision_shares_one_stand_in_walk_budget():
+    # Each origin's opening is a near miss that alone decides (about 29,000
+    # states, under the 65,536 one row used to get to itself). Read across
+    # three origins, as kept prefixes and then as openings, the walks pass
+    # the one budget the decision shares: refused under the ledger (its
+    # sign-in first, then as lost state), never read as a new turn.
+    copy = {"role": "user", "content": "\n".join(["Compare these", *[STAND_IN] * 121])}
+    origins = [[_near_miss(n)] for n in range(3)]
+    for origin in origins:
+        assert not _same_rows(origin, [copy])
+    declaration, result = accepted = _round("d1")
+    changed = [copy, declaration, _round("d2")[1]]
+    assert recovery(None, FUSION, changed, _settled(accepted, *origins)) == LOST
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    assert recovery(None, signed_out, changed, _settled(accepted, *origins)) == (
+        None, "the Copilot sign-in changed during a tool pause")
+    # One origin's two walks (kept prefix, opening) fit: the new turn it is.
+    assert recovery(None, FUSION, changed, _settled(accepted, origins[0])) == (registry_module._NEW_TURN, None)
+
+
+def _pictured_history(turns):
+    # A long conversation whose every user row had images, a data image and
+    # an image URL; the request carries compression's copy of each (stand-ins).
+    known, sent = [], []
+    for n in range(turns):
+        row = {"role": "user", "content": [_text(f"Look at shot {n}\n  with care"), image_part(png((n, 0, 0))),
+                                           _url(n)]}
+        original, (compressed, *_) = _copies(row)
+        reply = {"role": "assistant", "content": f"Seen shot {n}."}
+        known += [original, reply]
+        sent += [compressed, reply]
+    return known[:-1], sent[:-1]
+
+
+def test_a_long_pictured_history_over_several_origins_still_decides():
+    # Every row of every kept origin is read through its stand-ins: many
+    # walks, each linear, so the decision stays far inside the budget it
+    # shares (each walked row adds its own lines' share).
+    known, sent = _pictured_history(80)
+    heavy, (heavy_copy, *_) = _copies(HUNDRED_URLS)
+    long_row, (long_copy, *_) = _copies({"role": "user", "content": [_text(LINES), image_part(png())]})
+    known, sent = [*known, heavy, long_row], [*sent, heavy_copy, long_copy]
+    origins = [known[:39], known[:119], known]
+    declaration, result = accepted = _round("d1")
+    nudged = [*sent, declaration, dict(result, content="shot" + NUDGE)]
+    assert recovery(None, FUSION, nudged, _settled(accepted, *origins)) == (registry_module._EMPTY_STOP_RETRY, None)
+
+
 def test_a_retry_after_a_large_opening_is_still_rebuilt():
     known, (compressed, *_) = _copies(HUNDRED_URLS)
     declaration, result = accepted = _round("d1")

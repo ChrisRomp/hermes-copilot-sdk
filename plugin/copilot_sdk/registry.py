@@ -1248,8 +1248,9 @@ def recovery(state, config, incoming, settled=None):
       (collected, or discarded by a refusal) until the next request is sent.
       A request ending with the round, its images dropped or not
       (_resembles_round), needs the ledger's sign-in however the turn reads.
-      A row comparison that stops at its budget (_Undecided) refuses the
-      request under the ledger, never reading it as a new turn.
+      Every row these checks read through its stand-ins draws on one budget
+      for the decision (_Walk); one that stops at it (_Undecided) refuses
+      the request under the ledger, never reading it as a new turn.
     - No live tool round (never created, collected while idle, or discarded by
       a failure or cancellation): handled like any stateless provider. The
       request's history is the whole state; open_session validates its tool
@@ -1273,16 +1274,17 @@ def recovery(state, config, incoming, settled=None):
         settled = (state.config.fingerprint, accepted, state.origins)
     if settled is not None:
         fingerprint, accepted, origins = settled[:3]
+        walk = _Walk()
         try:
             matched = _round_matches(accepted, incoming)
             # The sign-in check doesn't wait on reading the turn: a request
             # ending with the round (or a copy of it with its images dropped)
             # needs the ledger's sign-in however the turn reads, so a misread
             # turn can't carry the round past it. A pass keeps the reading.
-            if (matched or _resembles_round(accepted, incoming)) and (
+            if (matched or _resembles_round(accepted, incoming, walk=walk)) and (
                     reason := _grant_refusal(fingerprint, config.fingerprint)):
                 return None, reason
-            if not _same_turn(origins, incoming, accepted, ends_with_round=matched):
+            if not _same_turn(origins, incoming, accepted, ends_with_round=matched, walk=walk):
                 # Another turn's batch (a new user turn, or a Hermes fork
                 # sharing the session ID): the ledger is stale, not this turn's
                 # lost state or retry, even when it ends with a copy of the
@@ -1293,7 +1295,7 @@ def recovery(state, config, incoming, settled=None):
                 return None, _lost(state, config, incoming)
             return _EMPTY_STOP_RETRY, None
         except _Undecided as exc:
-            # A row too costly to read through its stand-ins: the request
+            # Rows too costly to read through their stand-ins: the request
             # may be this turn's or end with its round, so it is refused
             # under the ledger (its sign-in first), never read as a new turn.
             log.warning("Copilot SDK: refusing tool results after an empty Fusion stop: %s", exc)
@@ -1305,7 +1307,7 @@ _EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
 _NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
 
 
-def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
+def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False, walk=None):
     """Is *incoming* in the turn opened by *origins* (the requests that opened
     a settled Fusion turn), whose *accepted* round settled it? One rule: a
     user row after the turn's opening or after its accepted round begins a
@@ -1327,19 +1329,22 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
     and, as Hermes's image-rejection retry may delete it, by the user row
     before it (_openings); an ambiguous declaration copy reads as the same
     turn (_user_after). Without anything to compare, assume the same turn
-    (the caller then fails closed)."""
+    (the caller then fails closed). Every row read through its stand-ins
+    spends the one *walk* budget of the decision (a fresh one when not
+    given); past it, _Undecided."""
+    walk = walk or _Walk()
     users = [m for m in incoming if _opens_turn(m)]
     if not origins or not users:
         return True
-    kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)])]
+    kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)], walk=walk)]
     if kept:
         return any(not any(map(_opens_turn, incoming[size:])) for size in kept)
     if ends_with_round:
         return True
     openings = [row for origin in origins for row in _openings(origin)]
-    if accepted and _user_after(accepted[0], incoming, openings):
+    if accepted and _user_after(accepted[0], incoming, openings, walk=walk):
         return False
-    return any(_same_rows([row], users[-1:]) for row in openings)
+    return any(_same_rows([row], users[-1:], walk=walk) for row in openings)
 
 
 def _opens_turn(row):
@@ -1382,7 +1387,7 @@ def _image_only(row):
     return (bool(row.get("images")) or bool(lines)) and all(map(_image_url_line, lines))
 
 
-def _user_after(row, incoming, openings=()):
+def _user_after(row, incoming, openings=(), *, walk):
     """Does a user row follow the last copy of *row* in *incoming*? Only the
     last copy can be the accepted round's: compression may keep an earlier
     turn that made the same declaration, and the user row after that older
@@ -1394,14 +1399,15 @@ def _user_after(row, incoming, openings=()):
     told from that turn: it reads as the same turn, and an unmatched batch
     is lost state. A new turn that repeats the prompt verbatim after an
     identical earlier declaration, compressed so its opening isn't kept, is
-    refused for it rather than handled statelessly."""
+    refused for it rather than handled statelessly. Reading through
+    stand-ins spends the decision's *walk* budget."""
     at = next((i for i in range(len(incoming) - 1, -1, -1) if same_history([row], [incoming[i]])), None)
     if at is None:
         return False
     after = [m for m in incoming[at + 1:] if _opens_turn(m)]
     final = next((i for i in range(len(incoming) - 1, -1, -1)
                   if incoming[i]["role"] == "assistant" and incoming[i].get("tool_calls")), None)
-    if at != final and len(after) == 1 and any(_same_rows([opening], after) for opening in openings):
+    if at != final and len(after) == 1 and any(_same_rows([opening], after, walk=walk) for opening in openings):
         return False
     return bool(after)
 
@@ -1419,17 +1425,18 @@ _IMAGE_STAND_INS = (EVICTED_IMAGE, "[Attached image \u2014 stripped after compre
                     "[image content removed \u2014 server does not support images]")
 
 
-def _same_rows(known, incoming):
+def _same_rows(known, incoming, *, walk=None):
     """same_history for turn identity: a row may also come back without its
     images, each dropped or replaced by one of Hermes's stand-ins. Turn
     identity only: a round still compares its images (_round_matches).
-    Raises _Undecided when reading a row through its stand-ins runs past
-    its budget (_strips_to)."""
-    return len(known) == len(incoming) and all(a == b or retired(a, b) or _imageless(a, b)
+    Raises _Undecided when reading rows through their stand-ins runs past
+    the decision's *walk* budget (_strips_to; a fresh one when not given)."""
+    walk = walk or _Walk()
+    return len(known) == len(incoming) and all(a == b or retired(a, b) or _imageless(a, b, walk=walk)
                                                for a, b in zip(known, incoming))
 
 
-def _imageless(known, row, *, suffix=False):
+def _imageless(known, row, *, walk, suffix=False):
     """Is *row* the user or tool row *known* with its images gone, each
     dropped or replaced in place by one of Hermes's stand-ins? canonical()
     joins a row's parts with newlines, so a stand-in is a whole line where
@@ -1449,7 +1456,7 @@ def _imageless(known, row, *, suffix=False):
     if not known.get("images") and not any(map(_image_url_line, want)):
         return False
     return _strips_to(row["content"].split("\n"), want, len(known.get("images", ())),
-                      trim=row["role"] == "user", suffix=suffix)
+                      trim=row["role"] == "user", walk=walk, suffix=suffix)
 
 
 def _image_url_line(line):
@@ -1471,15 +1478,30 @@ class _Undecided(Exception):
     is the known one is unknown. recovery() refuses the request."""
 
 
-# _strips_to's budget. A run of k stand-ins against k URL lines pairs every
-# way: up to about k² states, 2k² after a line of text (k = 100: about
-# 20,000; the floor holds k = 180). Text walks line for line, about one state
-# per line of the two lists, so a long row gets four times what it needs.
+# The stand-in walk budget (_Walk). A run of k stand-ins against k URL lines
+# pairs every way: up to about k² states, 2k² after a line of text (k = 100:
+# about 20,000; the floor holds one k = 180, or three k = 100 near misses).
+# Text walks line for line, about one state per line of the two lists, so
+# each walked row adds four times what it needs and text alone never
+# reaches the floor, however many rows and origins a decision reads.
 _WALK_STATES = 1 << 16
 _WALK_PER_LINE = 4
 
 
-def _strips_to(lines, want, images, *, trim, suffix=False):
+class _Walk:
+    """The stand-in walk budget of one recovery decision, shared by every
+    row it reads through its stand-ins (_strips_to), across all origins and
+    checks: _WALK_STATES for the decision, plus _WALK_PER_LINE per line of
+    each row walked. Past it, the decision is undecided (_Undecided). Made
+    per decision (recovery), never shared between requests."""
+
+    __slots__ = ("allowed", "spent")
+
+    def __init__(self):
+        self.allowed, self.spent = _WALK_STATES, 0
+
+
+def _strips_to(lines, want, images, *, trim, walk, suffix=False):
     """Can the row text *lines* be the known text *want* once Hermes's
     stand-ins are removed from *lines* and image-URL lines from *want*
     (at most one stand-in per image: per data image, plus per URL line
@@ -1493,8 +1515,9 @@ def _strips_to(lines, want, images, *, trim, suffix=False):
     meets a run of URL lines (or, trimming, of edge blanks): those pair
     every way, so the walk can grow with the square of a run. The lines
     it can keep must agree first (_text_lines), which tells most other rows
-    apart before any walk; past _WALK_STATES states plus _WALK_PER_LINE per
-    line, it stops undecided (_Undecided). Phase 0 has kept nothing yet, so
+    apart before any walk; each walk adds its lines' share to the decision's
+    *walk* budget and spends one per state, and past it the walk stops
+    undecided (_Undecided). Phase 0 has kept nothing yet, so
     blank lines and a line's indentation still fall to trimming; phase 1
     compares lines exactly; phase 2 has kept the last line, so only
     trailing blanks, stand-ins and URL lines remain."""
@@ -1502,7 +1525,7 @@ def _strips_to(lines, want, images, *, trim, suffix=False):
     if (have[:len(need)] if suffix else have) != need:
         return False
     n, m, urls = len(lines), len(want), sum(map(_image_url_line, want))
-    budget = _WALK_STATES + _WALK_PER_LINE * (n + m)
+    walk.allowed += _WALK_PER_LINE * (n + m)
     todo, seen = [(0, 0, 0, 0, 0)], set()
     while todo:
         state = todo.pop()
@@ -1510,8 +1533,9 @@ def _strips_to(lines, want, images, *, trim, suffix=False):
         if state in seen or removed > images + urls:
             continue
         seen.add(state)
-        if len(seen) > budget:
-            raise _Undecided(f"a row comparison passed {budget} states")
+        walk.spent += 1
+        if walk.spent > walk.allowed:
+            raise _Undecided(f"the row comparisons passed their {walk.allowed} states")
         if removed <= images + dropped and (
                 (i == n or suffix) and j == m
                 # An empty text is one empty line or none.
@@ -1588,18 +1612,20 @@ def _round_matches(accepted, incoming):
             and same_history([final], [dict(last, content=final["content"])]))
 
 
-def _resembles_round(accepted, incoming):
+def _resembles_round(accepted, incoming, *, walk):
     """Does *incoming* end with a copy of the *accepted* round whose images
     Hermes dropped or replaced by its stand-ins (_same_rows), the final
     result possibly extended by Hermes's nudge? It only decides whether the
     ledger's sign-in check applies: a request this close to the round is
     checked even when it reads as a new turn. It never makes a batch the
-    round's retry; _round_matches still compares images for that."""
+    round's retry; _round_matches still compares images for that.
+    Reading through stand-ins spends the decision's *walk* budget."""
     if len(incoming) < len(accepted):
         return False
     retry = incoming[-len(accepted):]
-    return (_same_rows(accepted[:-1], retry[:-1])
-            and (_round_matches(accepted[-1:], retry[-1:]) or _imageless(accepted[-1], retry[-1], suffix=True)))
+    return (_same_rows(accepted[:-1], retry[:-1], walk=walk)
+            and (_round_matches(accepted[-1:], retry[-1:])
+                 or _imageless(accepted[-1], retry[-1], walk=walk, suffix=True)))
 
 
 def for_adapter(adapter):
