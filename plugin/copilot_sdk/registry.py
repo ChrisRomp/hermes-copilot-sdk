@@ -1315,26 +1315,77 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
     round can't be told from it, and the ledger's sign-in check decides.
     Without anything to compare, assume the same turn (the caller then fails
     closed)."""
-    users = [m for m in incoming if m["role"] == "user"]
+    users = [m for m in incoming if _opens_turn(m)]
     if not origins or not users:
         return True
     kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)])]
     if kept:
-        return any(all(m["role"] != "user" for m in incoming[size:]) for size in kept)
+        return any(not any(map(_opens_turn, incoming[size:])) for size in kept)
     if ends_with_round:
         return True
-    if accepted and _user_after(accepted[0], incoming):
+    openings = [row for origin in origins if (row := _last_opening(origin)) is not None]
+    if accepted and _user_after(accepted[0], incoming, openings):
         return False
-    return any(origin and _same_rows(origin[-1:], users[-1:]) for origin in origins)
+    return any(_same_rows([row], users[-1:]) for row in openings)
 
 
-def _user_after(row, incoming):
+def _opens_turn(row):
+    """Can *row* open a Hermes turn? A user row, except the standalone
+    summary Hermes v0.23.2's compression inserts as one when the roles
+    around it ask for it (agent/context_compressor.py: SUMMARY_PREFIX, or
+    a legacy or historical prefix of the same family, through
+    _SUMMARY_END_MARKER). A summary merged into a real row ends with that
+    row's text, or starts with the merged-context header: still a turn's
+    row."""
+    if row["role"] != "user":
+        return False
+    text = row.get("content")
+    return not (isinstance(text, str) and text.startswith(_SUMMARY_PREFIXES) and text.endswith(_SUMMARY_END))
+
+
+_SUMMARY_PREFIXES = ("[CONTEXT COMPACTION \u2014 REFERENCE ONLY]", "[CONTEXT SUMMARY]:")
+_SUMMARY_END = "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
+
+
+def _last_opening(origin):
+    """The user row *origin* ended with, as a request after Hermes's
+    image-rejection retry can still carry it: that retry deletes a user row
+    left with no parts (agent/message_sanitization.py,
+    _strip_images_from_messages), so an image-only row (no text, or only
+    "[Image URL: ...]" lines) gives way to the user row before it."""
+    users = [m for m in origin if _opens_turn(m)]
+    while len(users) > 1 and _image_only(users[-1]):
+        users.pop()
+    return users[-1] if users else None
+
+
+def _image_only(row):
+    lines = [line for line in row["content"].split("\n") if line.strip()]
+    return (bool(row.get("images")) or bool(lines)) and all(map(_image_url_line, lines))
+
+
+def _user_after(row, incoming, openings=()):
     """Does a user row follow the last copy of *row* in *incoming*? Only the
     last copy can be the accepted round's: compression may keep an earlier
     turn that made the same declaration, and the user row after that older
-    copy is the one that opened the settled turn."""
+    copy is the one that opened the settled turn.
+
+    When that copy isn't the request's final declaration (the settled
+    turn's own came back edited) and the one user row after it is the
+    settled turn's opening (*openings*, images aside), the request can't be
+    told from that turn: it reads as the same turn, and an unmatched batch
+    is lost state. A new turn that repeats the prompt verbatim after an
+    identical earlier declaration, compressed so its opening isn't kept, is
+    refused for it rather than handled statelessly."""
     at = next((i for i in range(len(incoming) - 1, -1, -1) if same_history([row], [incoming[i]])), None)
-    return at is not None and any(m["role"] == "user" for m in incoming[at + 1:])
+    if at is None:
+        return False
+    after = [m for m in incoming[at + 1:] if _opens_turn(m)]
+    final = next((i for i in range(len(incoming) - 1, -1, -1)
+                  if incoming[i]["role"] == "assistant" and incoming[i].get("tool_calls")), None)
+    if at != final and len(after) == 1 and any(_same_rows([opening], after) for opening in openings):
+        return False
+    return bool(after)
 
 
 # What Hermes v0.23.2 leaves in a request copy in place of an image part it

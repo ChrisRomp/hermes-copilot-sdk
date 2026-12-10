@@ -221,22 +221,38 @@ async def test_a_new_turn_ending_with_the_round_still_needs_the_ledgers_sign_in(
 
 @pytest.mark.asyncio
 async def test_a_new_turn_after_the_round_in_compressed_history_supersedes_the_ledger():
-    # CCR r4867614742: compression rewrote the opening, and the new turn
-    # repeats the prompt. The accepted round followed by a user row marks the
-    # new turn before last-user equality is consulted.
+    # CCR r4867614742: compression rewrote the opening. The accepted round
+    # followed by another prompt marks the new turn before last-user
+    # equality is consulted.
     reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
     summary = COMPACTED_HEAD[:1]
-    done = await run(reg, [*summary, USER, assistant, *replies, USER, *ELSEWHERE], config=FUSION, tools=TOOLS,
+    done = await run(reg, [*summary, USER, assistant, *replies, NEXT, *ELSEWHERE], config=FUSION, tools=TOOLS,
                      ticket=_fusion())
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
 
 
+@pytest.mark.asyncio
+async def test_a_compressed_new_turn_repeating_the_prompt_fails_closed():
+    # CCR r4868448893 trade-off: with no opening kept, the round, the prompt
+    # again and another batch can't be told from an earlier identical round,
+    # the settled turn's opening and its edited declaration. Refused as lost
+    # state rather than handled statelessly.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    with pytest.raises(CopilotError, match="do not match a live SDK pause"):
+        await run(reg, [*COMPACTED_HEAD[:1], USER, assistant, *replies, USER, *ELSEWHERE], config=FUSION,
+                  tools=TOOLS, ticket=_fusion())
+    assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
 def test_the_turn_boundary_rule_after_compression():
     declaration, result = accepted = _round("d1")
     summary, opening = COMPACTED_HEAD[:1], ([USER],)
-    # A user row after the accepted round: a new turn, even repeating the prompt.
-    assert not _same_turn(opening, [*summary, USER, *accepted, USER, *ELSEWHERE], accepted)
+    # A user row after the accepted round: a new turn. Repeating the prompt
+    # before another batch is ambiguous (an earlier identical round, then
+    # the opening): the same turn, so the batch fails closed.
+    assert not _same_turn(opening, [*summary, USER, *accepted, NEXT, *ELSEWHERE], accepted)
+    assert _same_turn(opening, [*summary, USER, *accepted, USER, *ELSEWHERE], accepted)
     # No user row after it: the same turn (a changed batch fails closed).
     assert _same_turn(opening, [*summary, USER, *ELSEWHERE], accepted)
     # Ending with the round and no opening kept: its retry, whatever came
@@ -504,3 +520,60 @@ def test_the_sign_in_check_covers_a_request_ending_with_the_settled_round():
     assert recovery(None, FUSION, [USER, declaration, stripped], _settled(accepted, [USER])) == LOST
     assert recovery(None, signed_out, [USER, declaration, stripped], _settled(accepted, [USER])) == (
         None, "the Copilot sign-in changed during a tool pause")
+
+
+# --- turn boundaries: compaction summaries, ambiguous declarations, deleted rows --
+
+# Hermes v0.23.2's standalone compaction summary row (agent/context_compressor.py:
+# SUMMARY_PREFIX ... _SUMMARY_END_MARKER), user-role when the roles around it ask for it.
+SUMMARY_ROW = {"role": "user", "content": (
+    "[CONTEXT COMPACTION \u2014 REFERENCE ONLY] Earlier turns were compacted into the summary below.\n\n"
+    "## Goal\nfixture summary\n\n"
+    "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---")}
+EDITED = [{"role": "assistant", "content": "",
+           "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "fixture_lookup", "arguments": '{"q":1}'}}]},
+          {"role": "tool", "tool_call_id": "c1", "content": "other"}]
+
+
+def test_a_compaction_summary_after_the_opening_is_not_a_new_turn():
+    # CCR r4868448842: compression keeps the opening and inserts its summary
+    # as a user row after it. Hermes marks that row; it opens no turn.
+    declaration, result = accepted = _round("d1")
+    nudged = [declaration, dict(result, content="shot" + NUDGE)]
+    assert recovery(None, FUSION, [USER, SUMMARY_ROW, *nudged], _settled(accepted, [USER])) == (
+        registry_module._EMPTY_STOP_RETRY, None)
+    assert recovery(None, FUSION, [USER, SUMMARY_ROW, *EDITED], _settled(accepted, [USER])) == LOST
+    # A summary merged into a real row is that row; a real user row still opens a turn.
+    merged = {"role": "user", "content": SUMMARY_ROW["content"] + "\n\nNext question"}
+    for row in (merged, NEXT):
+        assert recovery(None, FUSION, [USER, SUMMARY_ROW, row, *EDITED], _settled(accepted, [USER])) == (
+            registry_module._NEW_TURN, None)
+
+
+def test_an_edited_declaration_after_an_identical_earlier_one_fails_closed():
+    # CCR r4868448893: compression kept an earlier turn's copy of the
+    # declaration; the settled turn's own declaration came back edited. The
+    # last copy is the old one, and the user row after it is the settled
+    # turn's opening: ambiguous, so the same turn, and the batch is lost state.
+    declaration, result = accepted = _round("d1")
+    head = [*COMPACTED_HEAD[:1], declaration, result]
+    assert recovery(None, FUSION, [*head, USER, *EDITED], _settled(accepted, [USER])) == LOST
+    # Another prompt after the old copy is still a new turn.
+    assert recovery(None, FUSION, [*head, NEXT, *EDITED], _settled(accepted, [USER])) == (
+        registry_module._NEW_TURN, None)
+
+
+def test_a_deleted_image_only_opening_is_still_the_settled_turn():
+    # CCR r4868448938: Hermes's image-rejection retry deletes a user row left
+    # empty (agent/message_sanitization.py, _strip_images_from_messages), so
+    # the row before the opening becomes the last user row.
+    declaration, result = accepted = _round("d1")
+    answer = {"role": "assistant", "content": "Earlier answer."}
+    opening = {"role": "user", "content": "", "images": (("u1", "image/png", 3),)}
+    origin = [USER, answer, opening]
+    stripped = [declaration, _without_images(result, "shot" + NUDGE)]
+    assert recovery(None, FUSION, [USER, answer, *stripped], _settled(accepted, origin)) == LOST
+    assert recovery(None, FUSION, [USER, answer, *EDITED], _settled(accepted, origin)) == LOST
+    # A different last user row is still another turn.
+    assert recovery(None, FUSION, [NEXT, answer, *EDITED], _settled(accepted, origin)) == (
+        registry_module._NEW_TURN, None)

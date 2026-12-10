@@ -245,7 +245,20 @@ results and isn't an exact live hand-back:
   only to open a turn; a steer rides on a tool result; compression may
   keep an earlier turn's identical declaration, followed by the user row
   that opened this one), even when the request ends with a copy of the round (a later
-  turn can reuse its IDs, arguments and results). With no opening kept, a
+  turn can reuse its IDs, arguments and results). Compression's standalone
+  summary is not a user row here: Hermes v0.23.2 may insert it as one,
+  marked by its summary prefix and end marker (a summary merged into a real
+  row leaves that row's text, so it still counts). When the last copy of
+  the declaration isn't the request's final one and the only user row after
+  it is the settled turn's opening, the request can't be told from that
+  turn with its declaration edited: it reads as the same turn, and its
+  batch is refused as lost state. The cost: a compressed new turn that
+  repeats the prompt verbatim after an identical earlier declaration is
+  refused rather than handled statelessly. Hermes's image-rejection retry
+  deletes a user row left with no parts, so an opening of images only gives
+  way to the user row before it when the last user message is compared
+  (fail closed: a new turn opened by images only, deleted the same way,
+  reads as this one). With no opening kept, a
   request ending with the round is its retry (an identical earlier round
   can't be told from it; the sign-in check decides). A batch from another turn (a new
   user turn, even one repeating the prompt, or a Hermes fork sharing the
