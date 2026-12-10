@@ -5,6 +5,7 @@ images are part of the round (#4). No tool runs again in any of them."""
 import pytest
 
 from copilot_sdk.facade import _Ticket
+from copilot_sdk.registry import _round_matches
 from test_empty_after_tools import _nudged, _routing_stop
 from test_handback import FUSION, USER, event, run
 
@@ -35,3 +36,18 @@ async def test_an_unhinted_retry_after_a_nudge_that_ended_empty_matches_the_orig
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1  # handed back once; the retries are rebuilt, never re-run
     assert wire.calls[-1][0] == "session.sendMessages" and wire.calls[-1][1]["messages"] == []
+
+
+# --- #4: images are part of the round ----------------------------------------
+
+def _round(digest):
+    call = {"id": "c1", "type": "function", "function": {"name": "fixture_lookup", "arguments": "{}"}}
+    return [{"role": "assistant", "content": "", "tool_calls": [call]},
+            {"role": "tool", "tool_call_id": "c1", "content": "shot", "images": ((digest, "image/png", 3),)}]
+
+
+def test_a_retry_with_a_different_image_is_not_the_same_round():
+    accepted = _round("d1")
+    assert _round_matches(accepted, [USER, *_round("d1")])
+    assert not _round_matches(accepted, [USER, *_round("d2")])
+    assert not _round_matches(accepted, [USER, _round("d1")[0], {**_round("d1")[1], "images": ()}])

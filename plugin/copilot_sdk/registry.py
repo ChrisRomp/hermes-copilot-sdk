@@ -1279,14 +1279,16 @@ def _empty_stop_shape(state, config, incoming):
 
 def _round_matches(accepted, incoming):
     """Does *incoming* end with the *accepted* round, its final result
-    possibly extended by Hermes's nudge?"""
+    possibly extended by Hermes's nudge? Every row compares whole (images
+    included); the final result's text may only gain the nudge suffix."""
     if len(incoming) < len(accepted):
         return False
     retry = incoming[-len(accepted):]
+    last, final = retry[-1], accepted[-1]
     return (retry[0].get("tool_calls") == accepted[0]["tool_calls"]
             and same_history(accepted[1:-1], retry[1:-1])
-            and retry[-1].get("tool_call_id") == accepted[-1]["tool_call_id"]
-            and retry[-1]["content"].startswith(accepted[-1]["content"]))
+            and isinstance(last.get("content"), str) and last["content"].startswith(final["content"])
+            and same_history([final], [dict(last, content=final["content"])]))
 
 
 def for_adapter(adapter):
