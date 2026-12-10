@@ -1341,14 +1341,16 @@ def _empty_stop_shape(state, config, incoming):
 
 def _round_matches(accepted, incoming):
     """Does *incoming* end with the *accepted* round, its final result
-    possibly extended by Hermes's nudge? Every row compares whole (images
-    included); the final result's text may only gain the nudge suffix."""
+    possibly extended by Hermes's nudge? Every row compares whole (the
+    assistant declaration included, images too); the final result's text
+    may only gain the nudge suffix. Hermes's nudge decorates only that
+    outgoing result: the declaration resends as the row it stored, and
+    canonical() drops what it may add (reasoning, metadata)."""
     if len(incoming) < len(accepted):
         return False
     retry = incoming[-len(accepted):]
     last, final = retry[-1], accepted[-1]
-    return (retry[0].get("tool_calls") == accepted[0]["tool_calls"]
-            and same_history(accepted[1:-1], retry[1:-1])
+    return (same_history(accepted[:-1], retry[:-1])
             and isinstance(last.get("content"), str) and last["content"].startswith(final["content"])
             and same_history([final], [dict(last, content=final["content"])]))
 

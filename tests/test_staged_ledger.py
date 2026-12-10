@@ -7,7 +7,7 @@ import pytest
 from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
-from copilot_sdk.reconcile import EVICTED_IMAGE
+from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
 from copilot_sdk.registry import _round_matches, _same_turn, _settled_round
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
 from test_handback import COMPACTED_HEAD, FUSION, USER, event, run
@@ -192,3 +192,26 @@ def test_same_turn_detects_a_user_row_after_a_preserved_opening():
     # Rewritten (compressed) history: the last user message decides.
     assert _same_turn(origins, [*COMPACTED_HEAD, *ELSEWHERE])
     assert not _same_turn(origins, [*COMPACTED_HEAD[:-1], NEXT, *ELSEWHERE])
+
+
+# --- the whole assistant declaration is part of the round ---------------------
+
+def test_a_retry_with_a_changed_declaration_is_not_the_same_round():
+    accepted = _round("d1")
+    declaration, result = accepted
+    assert not _round_matches(accepted, [USER, {**declaration, "content": "Something else"}, result])
+    # What Hermes v0.23.2 resends for the declaration differs only in fields
+    # canonical() normalizes: storage extras and reasoning dropped, None as "".
+    resent = canonical({**declaration, "content": None, "reasoning": "thought", "reasoning_content": "thought",
+                        "finish_reason": "tool_calls", "timestamp": 1.0,
+                        "tool_calls": [{**call, "call_id": call["id"]} for call in declaration["tool_calls"]]})
+    assert _round_matches(accepted, [USER, resent, result])
+
+
+@pytest.mark.asyncio
+async def test_a_retry_with_a_changed_declaration_fails_closed():
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    changed = dict(assistant, content="An edited declaration")
+    with pytest.raises(CopilotError, match="do not match a live SDK pause"):
+        await run(reg, [USER, changed, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert len(wire.replies) == 1 and _creates(wire) == 1
