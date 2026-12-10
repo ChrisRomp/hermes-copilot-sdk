@@ -13,8 +13,8 @@ from providers.base import ProviderProfile
 from . import auth
 from .auth import BASE_URL, NAME
 from .catalog import (
-    Catalog, cached_models, get_models, invalidate_catalog_cache, is_fusion_model, known_vision,
-    normalize_model_id,
+    _DEFAULT_CONTEXT_WINDOW, Catalog, cached_models, get_models, invalidate_catalog_cache,
+    is_fusion_model, is_fusion_tier_model, known_vision, normalize_model_id,
 )
 from .redact import redact
 
@@ -227,7 +227,12 @@ class CopilotSdkProfile(ProviderProfile):
         # Cold metadata lookup is allowed for an explicitly credentialed SDK
         # route. Metadata-only background checks must not start the SDK.
         catalog = _load_catalog(api_key) if api_key else None
-        return catalog.context_length(model) if catalog is not None else None
+        if catalog is not None:
+            return catalog.context_length(model)
+        # Fusion tiers never advertise a window (SDK 2.0.9), so a loaded
+        # catalog would answer the default anyway. Say so without loading it,
+        # rather than letting Hermes fall back to its own 256K guess.
+        return _DEFAULT_CONTEXT_WINDOW if is_fusion_tier_model(model) else None
 
     def fetch_account_usage(self, *, base_url: str | None = None, api_key: str | None = None):
         from .account_usage import fetch
