@@ -207,7 +207,12 @@ results and isn't an exact live hand-back:
   accepted round and the turn's origins), which outlives the session state: a
   collected idle state or a refusal doesn't discard it, so a repeated nudge is
   judged, and refused, the same way. It ends with the session's next request
-  that isn't that nudge, or when the plugin closes.
+  that isn't that nudge, or when the plugin closes. A batch that doesn't match
+  the round is refused as lost state only within the same turn (its last user
+  message is the one that opened the turn; compression keeps it). A batch
+  from another turn (a new user turn, or a Hermes fork sharing the session ID
+  such as a background review or `/btw`) finds the ledger stale: it is
+  dropped and the request is handled with no live tool round, below.
 - **No live tool round.** Rebuild from the request's history. This includes
   a retry after any other [empty ending after a tool
   round](#an-empty-ending-after-a-tool-round) (a fixed model, Fusion Single),

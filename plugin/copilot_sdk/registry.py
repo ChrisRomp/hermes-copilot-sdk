@@ -626,6 +626,9 @@ class Registry:
             # with them as history and send empty, or refuse (before a discard
             # clears the pause they are checked against).
             why, refusal = recovery(state, config, incoming, self._ledgers.get(key))
+            if why == _NEW_TURN:
+                # The stale turn's origins don't carry into this one.
+                _origins = ()
         continuation = _continuation or why is not None
         # Hermes's nudged retry of a settled Fusion round: its ledger stays
         # until this continuation is sent.
@@ -1226,10 +1229,15 @@ def recovery(state, config, incoming, settled=None):
             return "Hermes split a bundled tool_call during a tool pause (split_bridge_batch)", None
         return None, _lost(state, config, incoming)
     if settled is None and (accepted := _settled_round(state)) is not None:
-        settled = (state.config.fingerprint, accepted)
+        settled = (state.config.fingerprint, accepted, state.origins)
     if settled is not None:
-        fingerprint, accepted = settled[:2]
+        fingerprint, accepted, origins = settled[:3]
         if not _round_matches(accepted, incoming):
+            if not _same_turn(origins, incoming):
+                # Another turn's batch (a new user turn, or a Hermes fork
+                # sharing the session ID): the ledger is stale, not this
+                # turn's lost state. Handled statelessly; its ledger ends.
+                return _NEW_TURN, None
             return None, _lost(state, config, incoming)
         if reason := _grant_refusal(fingerprint, config.fingerprint):
             return None, reason
@@ -1238,6 +1246,20 @@ def recovery(state, config, incoming, settled=None):
 
 
 _EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
+_NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
+
+
+def _same_turn(origins, incoming):
+    """Is *incoming* in the turn opened by *origins* (the requests that opened
+    a settled Fusion turn)? Its last user message must be the one an opening
+    request ended with. Compression rewrites the history before it but keeps
+    that message; a new user turn or a Hermes fork (background review, /btw)
+    ends with another. Without either to compare, assume the same turn (the
+    caller then fails closed)."""
+    users = [m for m in incoming if m["role"] == "user"]
+    if not origins or not users:
+        return True
+    return any(origin and origin[-1] == users[-1] for origin in origins)
 
 
 def _settled_round(state):

@@ -4,9 +4,10 @@ fork supersedes a stale ledger (#5), ledgers are bounded (#6), and a retry's
 images are part of the round (#4). No tool runs again in any of them."""
 import pytest
 
+from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
 from copilot_sdk.registry import _round_matches
-from test_empty_after_tools import _nudged, _routing_stop
+from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
 from test_handback import FUSION, USER, event, run
 
 TOOLS = ("fixture_lookup",)
@@ -36,6 +37,36 @@ async def test_an_unhinted_retry_after_a_nudge_that_ended_empty_matches_the_orig
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1  # handed back once; the retries are rebuilt, never re-run
     assert wire.calls[-1][0] == "session.sendMessages" and wire.calls[-1][1]["messages"] == []
+
+
+# --- #5: a new turn or a fork after a no-answer ledger -----------------------
+
+@pytest.mark.asyncio
+async def test_a_new_user_turn_with_a_fresh_batch_supersedes_the_ledger():
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    done = await run(reg, [USER, assistant, *replies, NEXT, *ELSEWHERE], config=FUSION, tools=TOOLS,
+                     ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
+    assert wire.calls[-1][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_fork_sharing_the_session_does_not_strand_the_main_turn():
+    # A background-review fork's turn (another opening user message) ended in
+    # a no-answer stop; the main turn's batch then arrives on the same key.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    main = [{"role": "user", "content": "Main turn"}, *ELSEWHERE]
+    done = await run(reg, main, config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done." and len(wire.replies) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_changed_batch_in_the_same_turn_still_fails_closed():
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")])
+    with pytest.raises(CopilotError, match="do not match a live SDK pause"):
+        await run(reg, [USER, *ELSEWHERE], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert len(wire.replies) == 1 and _creates(wire) == 1
 
 
 # --- #4: images are part of the round ----------------------------------------
