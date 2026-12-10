@@ -86,7 +86,8 @@ class Live:
     call, a fallback model) carries them over, so a retry of the original
     request is still recognised while the turn waits (``_repeats_pause``).
     The latest ``_ORIGIN_LIMIT`` are kept (``_carry``); a settled turn that
-    dropped older ones refuses a batch the kept ones don't place in it.
+    dropped older ones refuses a batch the kept ones don't place in it. A
+    waiting pause with dropped origins refuses user prompts until it ends.
 
     ``abandoned``: the pause is being abandoned (superseded, refused,
     cancelled, invalidated, lost) and an abort or disconnect may already have
@@ -994,13 +995,15 @@ class Registry:
 
 
 def _repeats_pause(state, incoming):
-    """Is *incoming* the request that opened *state*'s waiting pause, sent
-    again: its history up to and including the turn's user message, unchanged?
-    That is a retry of the paused turn, not a new one; a genuine new user turn
-    carries more (or other) history. A pause Hermes cancelled doesn't count."""
+    """Could this prompt repeat a live or suspended pause's opening? Match
+    the recorded opening histories when complete. Once one was dropped,
+    a different prompt can no longer prove a new turn. Hand-backs and
+    pauses Hermes cancelled are unaffected."""
     if (state is None or not state.pending or state.dirty or state.abandoned or interrupted(state.ticket)
             or not incoming or incoming[-1]["role"] != "user"):
         return False
+    if _dropped(state.origins):
+        return True  # Never discard the pause on a possible retry of a forgotten opening.
     users = [i for i, message in enumerate(state.known) if message["role"] == "user"]
     if users and len(incoming) == users[-1] + 1 and same_history(state.known[:len(incoming)], incoming):
         return True

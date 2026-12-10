@@ -859,6 +859,32 @@ def test_a_batch_only_a_dropped_origin_could_place_fails_closed():
 
 
 @pytest.mark.asyncio
+async def test_a_retry_of_a_dropped_origin_keeps_the_waiting_pause():
+    reg, wire = make_registry(_single_pause(route=True), ANSWER)
+    limit = registry_module._ORIGIN_LIMIT
+    opening, latest = _rewrite(0), _rewrite(limit)
+    paused = await run(reg, latest, config=FUSION, tools=TOOLS, ticket=_fusion())
+    handback = results(paused, content="executed")
+    state = reg.sessions["sid"]
+    # Model the origins carried into this pause. All retained rewrites have
+    # a different last user row from the first opening.
+    state.origins = _origins(limit + 1, [])
+    assert opening not in state.origins and latest in state.origins
+    before = list(wire.calls)
+    try:
+        with pytest.raises(CopilotError) as caught:
+            await run(reg, opening, config=FUSION, tools=TOOLS, ticket=_fusion())
+        assert caught.value.code == "copilot_tool_pause_waiting"
+        assert wire.calls == before and not wire.replies
+        assert reg.sessions["sid"] is state and state.pending
+        done = await run(reg, [*latest, *handback], config=FUSION, tools=TOOLS, ticket=_fusion())
+        assert done.choices[0].message.content == "Done."
+        assert len(wire.replies) == 1 and _creates(wire) == 1
+    finally:
+        await reg.close()
+
+
+@pytest.mark.asyncio
 async def test_a_ledger_live_at_admission_outlasts_the_cleanup_wait(monkeypatch):
     # CCR r4878183776: the request waits for an evicted handle's cleanup
     # (_settled) after admission. A ledger live when the request was admitted

@@ -154,8 +154,11 @@ live-session guards stay:
   call, a fallback model, a resume that fell back to a rebuild, an empty-stop
   retry): each continuation carries the requests that opened the turn
   (`Live.origins`), so the original request is still refused while any pause
-  of the turn waits. Once the turn's pause is cancelled, lost or ends, the
-  same request is a new one;
+  of the turn waits. If a turn exceeds the eight-opening limit, a prompt
+  cannot be distinguished from a retry of a forgotten opening. Requests
+  ending in a user message then get `copilot_tool_pause_waiting`, including
+  genuine new prompts, until the pause is answered, cancelled or lost.
+  The exact tool hand-back still works; no fence survives the pause;
 - cleanup of a dropped handle (abort, disconnect and delete, each bounded)
   runs in its own task (`Registry.discard`). Cancelling the request that
   started it (a superseded or interrupted request, a collector) doesn't cut it
@@ -295,8 +298,8 @@ results and isn't an exact live hand-back:
   round](#an-empty-ending-after-a-tool-round) (a fixed model, Fusion Single),
   which keeps no ledger.
 
-A genuine new user turn supersedes a pause: the paused session is aborted and
-the prompt runs as a new turn. An identical retry of the request that opened a
+With all openings retained, a genuine new user turn supersedes a pause: the
+paused session is aborted and the prompt runs as a new turn. An identical retry of the request that opened a
 still-live or suspended pause is refused instead
 ([waiting pauses](#waiting-pauses)). Once the pause is cancelled, refused or
 lost, the same prompt is a new request again: no fence outlives the pause.
