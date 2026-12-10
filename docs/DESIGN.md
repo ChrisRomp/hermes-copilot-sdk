@@ -232,7 +232,15 @@ results and isn't an exact live hand-back:
   after the stand-ins go: a stand-in that now comes first leaves the
   indentation the original row's first line had trimmed off. The round itself still compares its images,
   so such a retry is refused as lost state, never handled as a new turn
-  that skips the sign-in check. The sign-in check doesn't depend on how the
+  that skips the sign-in check. Reading a row through stand-ins is
+  bounded: the row's text lines (blanks, stand-ins and `[Image URL: …]`
+  lines aside) must equal the known row's before any search, and the
+  search, which can pair a run of stand-ins with a run of URL lines every
+  way, stops after 65,536 states plus 4 per line (a hundred adjacent URL
+  images take about 20,000 at most; text, about one per line). A
+  comparison stopped there decides nothing: the request is refused under
+  the ledger (a changed sign-in first, else as lost state), never handled
+  as a new turn. The sign-in check doesn't depend on how the
   turn reads, either: a request ending with the round, or with a copy of it
   whose images Hermes dropped or replaced by those stand-ins (the final
   result may carry the nudge), is checked against the ledger's sign-in

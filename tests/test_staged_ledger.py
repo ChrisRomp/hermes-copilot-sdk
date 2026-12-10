@@ -607,3 +607,76 @@ def test_a_kept_image_only_opening_after_compression_is_still_the_settled_turn(r
     # last user row is still another turn.
     assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], *older, *changed], settled) == LOST
     assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], NEXT, *changed], settled) == (registry_module._NEW_TURN, None)
+
+
+# --- the stand-in walk is bounded -----------------------------------------------
+
+def _url(n):
+    return {"type": "image_url", "image_url": {"url": f"https://example.invalid/{n}.png"}}
+
+
+STAND_IN = "[Attached image \u2014 stripped after compression]"
+# 400 URL images, then text: each URL line can pair with each stand-in.
+MANY_URLS = {"role": "user", "content": [*map(_url, range(400)), _text("Compare these")]}
+
+
+def test_a_stand_in_walk_past_its_budget_is_refused():
+    # CCR r4876993761: a run of stand-ins against a run of image-URL lines
+    # pairs every way (400 of each: ~160,000 states). The walk stops at its
+    # budget, undecided, and the request is refused under the ledger (its
+    # sign-in first, then as lost state), never handled as a new turn.
+    known = canonical(MANY_URLS, {})
+    # One stand-in more than it had images: never that row, but its text agrees.
+    copy = {"role": "user", "content": "\n".join([*[STAND_IN] * 401, "Compare these"])}
+    with pytest.raises(registry_module._Undecided):
+        _same_rows([known], [copy])
+    declaration, result = accepted = _round("d1")
+    changed = [copy, declaration, _round("d2")[1]]
+    assert recovery(None, FUSION, changed, _settled(accepted, [known])) == LOST
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    assert recovery(None, signed_out, changed, _settled(accepted, [known])) == (
+        None, "the Copilot sign-in changed during a tool pause")
+
+
+def test_a_row_whose_text_differs_is_told_apart_before_the_walk(monkeypatch):
+    # CCR r4876993761's case: 400 stand-ins and other text. The lines the
+    # walk would keep (blanks, stand-ins and image-URL lines aside) must
+    # agree first, so this row is told apart with no budget at all, and its
+    # request is the new turn it reads as.
+    monkeypatch.setattr(registry_module, "_WALK_STATES", 0)
+    monkeypatch.setattr(registry_module, "_WALK_PER_LINE", 0)
+    known = canonical(MANY_URLS, {})
+    other = {"role": "user", "content": "\n".join([*[STAND_IN] * 400, "Compare those"])}
+    assert not _same_rows([known], [other])
+    declaration, result = accepted = _round("d1")
+    assert recovery(None, FUSION, [other, declaration, _round("d2")[1]], _settled(accepted, [known])) == (
+        registry_module._NEW_TURN, None)
+    # With no budget, a row the walk must read is undecided.
+    with pytest.raises(registry_module._Undecided):
+        _same_rows([known], [{"role": "user", "content": "\n".join([*[STAND_IN] * 400, "Compare these"])}])
+
+
+LINES = "\n".join(f"line {n}" for n in range(20_000))
+HUNDRED_URLS = {"role": "user", "content": [_text("Compare these"), *map(_url, range(100))]}
+
+
+@pytest.mark.parametrize("row", [
+    HUNDRED_URLS,
+    {"role": "user", "content": [*map(_url, range(100)), _text("Compare these")]},
+    {"role": "user", "content": [*(image_part(png((n, 0, 0))) for n in range(100)), _text("Compare these")]},
+    {"role": "user", "content": [_text(LINES), image_part(png())]},
+    {"role": "tool", "tool_call_id": "c0", "content": [image_part(png()), _text(LINES)]},
+], ids=["urls-last", "urls-first", "data-images", "long-user", "long-tool"])
+def test_a_large_realistic_row_still_reads_through_its_stand_ins(row):
+    # CCR r4876993761: the budget leaves real rows room to spare: a hundred
+    # images in one message, or tens of thousands of lines, still compare.
+    known, copies = _copies(row)
+    for copy in copies:
+        assert _same_rows([known], [copy])
+
+
+def test_a_retry_after_a_large_opening_is_still_rebuilt():
+    known, (compressed, *_) = _copies(HUNDRED_URLS)
+    declaration, result = accepted = _round("d1")
+    nudged = [compressed, declaration, dict(result, content="shot" + NUDGE)]
+    assert recovery(None, FUSION, nudged, _settled(accepted, [known])) == (registry_module._EMPTY_STOP_RETRY, None)
