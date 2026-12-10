@@ -1336,6 +1336,9 @@ def _user_after(row, incoming):
 # (_strip_historical_media) and the retry after a model rejects images
 # (agent/message_sanitization.py, _strip_images_from_messages, whose stand-in
 # fills a tool row left empty; its other rows just lose their image parts).
+# The first two replace each image part in place with a text part
+# (_replace_image_parts), so a stand-in can come first, between text parts
+# or last.
 _IMAGE_STAND_INS = (EVICTED_IMAGE, "[Attached image \u2014 stripped after compression]",
                     "[image content removed \u2014 server does not support images]")
 
@@ -1349,16 +1352,25 @@ def _same_rows(known, incoming):
 
 
 def _imageless(known, row):
-    """Is *row* the user or tool row *known* with its images dropped, as
-    Hermes resends a request after a model rejects images?"""
+    """Is *row* the user or tool row *known* with its images gone, each
+    dropped or replaced in place by one of Hermes's stand-ins? canonical()
+    joins a row's parts with newlines, so a stand-in is a whole line where
+    its image was. Removing at most one such line per image must give back
+    the known text exactly (a user row trimmed, as canonical() trims it); a
+    line the known text has there is kept, even one that reads like a
+    stand-in. Any other change is another row."""
     if (row.get("role") not in {"user", "tool"} or row.get("role") != known.get("role") or row.get("images")
-            or not known.get("images") or row.get("tool_call_id") != known.get("tool_call_id")
-            or not row["content"].startswith(known["content"])):
+            or not known.get("images") or row.get("tool_call_id") != known.get("tool_call_id")):
         return False
-    rest = row["content"][len(known["content"]):]
-    for stand_in in _IMAGE_STAND_INS:
-        rest = rest.replace(stand_in, "")
-    return not rest.strip()
+    lines, want, kept = row["content"].split("\n"), known["content"].split("\n"), []
+    for line in lines:
+        if len(kept) < len(want) and line == want[len(kept)]:
+            kept.append(line)
+        elif line not in _IMAGE_STAND_INS:
+            kept.append(line)
+    text = "\n".join(kept)
+    return (len(lines) - len(kept) <= len(known["images"])
+            and (text.strip() if row["role"] == "user" else text) == known["content"])
 
 
 def _settled_round(state):

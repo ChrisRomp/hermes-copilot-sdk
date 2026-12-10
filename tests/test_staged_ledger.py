@@ -2,17 +2,21 @@
 a nudge that ends empty again keeps the accepted round (#7), a new turn or a
 fork supersedes a stale ledger (#5), ledgers are bounded (#6), and a retry's
 images are part of the round (#4). No tool runs again in any of them."""
+from copy import deepcopy
 from dataclasses import replace
 
 import pytest
+from agent.context_compressor import _strip_images_from_content, _strip_images_from_tool_msg
+from agent.message_sanitization import _strip_images_from_messages
 
 from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
 from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
-from copilot_sdk.registry import _round_matches, _same_turn, _settled_round, recovery
+from copilot_sdk.registry import _round_matches, _same_rows, _same_turn, _settled_round, recovery
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
 from test_handback import COMPACTED_HEAD, FUSION, GRANTLESS, NUDGE, USER, event, run
+from test_vision import image_part, png
 
 TOOLS = ("fixture_lookup",)
 ANSWER = [event("assistant.message", content="Done."), event("session.idle")]
@@ -345,3 +349,62 @@ def test_an_earlier_copy_of_the_declaration_is_not_the_turn_boundary():
     # A user row after the last copy still begins a new turn.
     later = [*retry[:-1], result, NEXT, *ELSEWHERE]
     assert recovery(None, FUSION, later, settled) == (registry_module._NEW_TURN, None)
+
+
+# --- stand-ins sit where the image was ------------------------------------------
+
+def _copies(row):
+    """canonical() of *row* as Hermes v0.23.2 sends it, and of each copy that
+    loses its images: compression's media strip and the send-path eviction
+    replace every image part in place with a text stand-in
+    (agent/context_compressor.py, _replace_image_parts); the image-rejection
+    retry drops them (agent/message_sanitization.py)."""
+    compressed = {**row, "content": _strip_images_from_content(row["content"])}
+    evicted = _strip_images_from_tool_msg(row) if row["role"] == "tool" else compressed
+    rejected = deepcopy(row)
+    _strip_images_from_messages([rejected])
+    return canonical(row, {}), [canonical(copy) for copy in (compressed, evicted, rejected)]
+
+
+def _text(value):
+    return {"type": "text", "text": value}
+
+
+IMAGE_FIRST = {"role": "user", "content": [image_part(png()), _text("Use the fixture")]}
+INTERLEAVED = {"role": "user", "content": [_text("Compare"), image_part(png()), _text("with this"),
+                                           image_part(png((0, 255, 0)))]}
+TOOL_FIRST = {"role": "tool", "tool_call_id": "c0", "content": [image_part(png()), _text("shot")]}
+TOOL_BETWEEN = {"role": "tool", "tool_call_id": "c0", "content": [_text("before"), image_part(png()), _text("after")]}
+
+
+@pytest.mark.parametrize("row", [IMAGE_FIRST, INTERLEAVED, TOOL_FIRST, TOOL_BETWEEN])
+def test_a_row_reads_through_stand_ins_wherever_its_images_were(row):
+    # CCR r4868109124: Hermes replaces an image part in place, so a stand-in
+    # can come before or between the row's text, not only after it.
+    known, copies = _copies(row)
+    assert known.get("images") and copies[0]["content"] != known["content"]
+    for copy in copies:
+        assert _same_rows([known], [copy])
+    # Any other change to the text is another row.
+    compressed = copies[0]["content"]
+    for other in (compressed + "\nextra", compressed.replace("\n", " "), STRIPPED_TOOL + "\n" + compressed,
+                  compressed.replace(known["content"].split("\n")[-1], "changed")):
+        assert not _same_rows([known], [{**copies[0], "content": other}])
+
+
+def test_a_typed_line_that_reads_like_a_stand_in_is_text():
+    typed = "[Attached image \u2014 stripped after compression]"
+    known, (compressed, *_) = _copies({"role": "user", "content": [_text(typed + "\nLook"), image_part(png())]})
+    assert _same_rows([known], [compressed])
+    assert not _same_rows([known], [{**compressed, "content": "Look\n" + typed}])
+
+
+def test_an_image_first_retry_after_compression_fails_closed():
+    # CCR r4868109124: compression stripped the image-first opening and the
+    # accepted result's image. Still the settled turn: refused as lost
+    # state, never imported statelessly as a new turn.
+    known, (opening, *_) = _copies(IMAGE_FIRST)
+    declaration, result = accepted = _round("d1")
+    shot = _without_images(result, "shot\n[Attached image \u2014 stripped after compression]" + NUDGE)
+    assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], opening, declaration, shot],
+                    _settled(accepted, [known])) == LOST

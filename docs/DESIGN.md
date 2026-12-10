@@ -223,16 +223,18 @@ results and isn't an exact live hand-back:
   history, its last user message is the one that opened the turn
   (compression keeps it). Both comparisons read a user or tool row through
   dropped images (removed, or replaced by Hermes's eviction, compression or
-  image-rejection stand-in), as Hermes resends a turn without images after a
-  model rejects them; the round itself still compares its images, so such a
-  retry is refused as lost state, never handled as a new turn that skips the
-  sign-in check. One turn-boundary rule decides, checked before the round
-  is matched: a user row after the turn's opening (kept as a prefix) or,
-  with no opening kept, after the last copy of the accepted round's
-  declaration begins a new turn (Hermes adds a user row only to open a
-  turn; a steer rides on a tool result; compression may keep an earlier
-  turn's identical declaration, followed by the user row that opened this
-  one), even when the request ends with a copy of the round (a later
+  image-rejection stand-in wherever the image part sat: before, between or
+  after the row's text), as Hermes resends a turn without images after a
+  model rejects them; only those stand-ins may differ, and the row's text
+  must otherwise be unchanged. The round itself still compares its images,
+  so such a retry is refused as lost state, never handled as a new turn
+  that skips the sign-in check. One turn-boundary rule decides, checked
+  before the round is matched: a user row after the turn's opening (kept
+  as a prefix) or, with no opening kept, after the last copy of the
+  accepted round's declaration begins a new turn (Hermes adds a user row
+  only to open a turn; a steer rides on a tool result; compression may
+  keep an earlier turn's identical declaration, followed by the user row
+  that opened this one), even when the request ends with a copy of the round (a later
   turn can reuse its IDs, arguments and results). With no opening kept, a
   request ending with the round is its retry (an identical earlier round
   can't be told from it; the sign-in check decides). A batch from another turn (a new
