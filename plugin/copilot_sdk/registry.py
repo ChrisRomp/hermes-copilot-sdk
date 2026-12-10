@@ -748,8 +748,12 @@ class Registry:
             state.known = [*incoming, canonical(response.choices[0].message.model_dump(exclude_none=True))]
             state.pending = {p.hermes_id: p for p in pending}
             if (accepted := _settled_round(state)) is not None:
-                # The decision on Hermes's nudged retry outlives this state.
-                self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins)
+                # The decision on Hermes's nudged retry outlives this state. A
+                # nudge that settles empty again keeps the round first
+                # accepted, not its hinted copy: Hermes's next retry drops the
+                # hint and is still that turn's round.
+                if not (nudge and key in self._ledgers):
+                    self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins)
             else:
                 self._ledgers.pop(key, None)
             if not pending:
