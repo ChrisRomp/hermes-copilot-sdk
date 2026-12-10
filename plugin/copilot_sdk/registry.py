@@ -1314,10 +1314,11 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
     round itself (*ends_with_round*) is then its retry: an identical earlier
     round can't be told from it, and the ledger's sign-in check decides.
     Compression's standalone summary opens no turn (_opens_turn); an
-    opening of images only that Hermes's image-rejection retry deleted
-    gives way to the user row before it (_last_opening); an ambiguous
-    declaration copy reads as the same turn (_user_after). Without anything
-    to compare, assume the same turn (the caller then fails closed)."""
+    opening of images only is compared as it is (compression may keep it)
+    and, as Hermes's image-rejection retry may delete it, by the user row
+    before it (_openings); an ambiguous declaration copy reads as the same
+    turn (_user_after). Without anything to compare, assume the same turn
+    (the caller then fails closed)."""
     users = [m for m in incoming if _opens_turn(m)]
     if not origins or not users:
         return True
@@ -1326,7 +1327,7 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
         return any(not any(map(_opens_turn, incoming[size:])) for size in kept)
     if ends_with_round:
         return True
-    openings = [row for origin in origins if (row := _last_opening(origin)) is not None]
+    openings = [row for origin in origins for row in _openings(origin)]
     if accepted and _user_after(accepted[0], incoming, openings):
         return False
     return any(_same_rows([row], users[-1:]) for row in openings)
@@ -1350,16 +1351,21 @@ _SUMMARY_PREFIXES = ("[CONTEXT COMPACTION \u2014 REFERENCE ONLY]", "[CONTEXT SUM
 _SUMMARY_END = "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
 
 
-def _last_opening(origin):
-    """The user row *origin* ended with, as a request after Hermes's
-    image-rejection retry can still carry it: that retry deletes a user row
-    left with no parts (agent/message_sanitization.py,
-    _strip_images_from_messages), so an image-only row (no text, or only
-    "[Image URL: ...]" lines) gives way to the user row before it."""
+def _openings(origin):
+    """The user rows a request can carry for the one *origin* ended with.
+    That row itself, which compression keeps (as it was, or with its images
+    replaced by stand-ins). When it holds images only (no text, or only
+    "[Image URL: ...]" lines), also the user row before it, and so on back
+    to one with text: Hermes's image-rejection retry deletes a user row left
+    with no parts (agent/message_sanitization.py,
+    _strip_images_from_messages). Each candidate can only read more
+    requests as the settled turn (fail closed)."""
     users = [m for m in origin if _opens_turn(m)]
+    found = users[-1:]
     while len(users) > 1 and _image_only(users[-1]):
         users.pop()
-    return users[-1] if users else None
+        found.append(users[-1])
+    return found
 
 
 def _image_only(row):

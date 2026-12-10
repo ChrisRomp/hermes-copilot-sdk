@@ -254,11 +254,12 @@ results and isn't an exact live hand-back:
   turn with its declaration edited: it reads as the same turn, and its
   batch is refused as lost state. The cost: a compressed new turn that
   repeats the prompt verbatim after an identical earlier declaration is
-  refused rather than handled statelessly. Hermes's image-rejection retry
-  deletes a user row left with no parts, so an opening of images only gives
-  way to the user row before it when the last user message is compared
-  (fail closed: a new turn opened by images only, deleted the same way,
-  reads as this one). With no opening kept, a
+  refused rather than handled statelessly. An opening of images only is
+  compared as it is, which compression keeps (its images possibly replaced
+  by stand-ins), and, because Hermes's image-rejection retry deletes a user
+  row left with no parts, also by the user row before it (fail closed: a
+  new turn opened by images only, deleted the same way, reads as this one).
+  With no opening kept, a
   request ending with the round is its retry (an identical earlier round
   can't be told from it; the sign-in check decides). A batch from another turn (a new
   user turn, even one repeating the prompt, or a Hermes fork sharing the

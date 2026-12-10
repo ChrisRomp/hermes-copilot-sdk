@@ -577,3 +577,33 @@ def test_a_deleted_image_only_opening_is_still_the_settled_turn():
     # A different last user row is still another turn.
     assert recovery(None, FUSION, [NEXT, answer, *EDITED], _settled(accepted, origin)) == (
         registry_module._NEW_TURN, None)
+
+
+IMAGE_ONLY = {"role": "user", "content": [image_part(png())]}
+URL_ONLY = {"role": "user", "content": [{"type": "image_url", "image_url": {"url": "https://example.invalid/a.png"}}]}
+
+
+@pytest.mark.parametrize("row", [IMAGE_ONLY, URL_ONLY], ids=["data", "url"])
+def test_a_kept_image_only_opening_after_compression_is_still_the_settled_turn(row):
+    # CCR r4876993665: compression rewrote the prefix but kept the
+    # image-only opening, as it was or with its image replaced by a
+    # stand-in. It is still the settled turn's opening, beside the user row
+    # before it (the image-rejection retry's deletion): a changed result
+    # image is refused as lost state, never imported as a new turn.
+    known = canonical(row, {})
+    compressed = canonical({**row, "content": _strip_images_from_content(row["content"])})
+    assert compressed["content"] == "[Attached image \u2014 stripped after compression]"
+    declaration, result = accepted = _round("d1")
+    changed = [declaration, _round("d2")[1]]
+    earlier = {"role": "user", "content": "Check the fixture"}
+    older = [earlier, declaration, _without_images(result, "earlier shot")]
+    settled = _settled(accepted, [*older, known])
+    for kept in (known, compressed):
+        assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], kept, *changed], settled) == LOST
+        # After an identical earlier declaration, the one user row after it
+        # is still this turn's opening: the edited batch is lost state.
+        assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], *older, kept, *EDITED], settled) == LOST
+    # The row before it still stands in for the deleted opening, and another
+    # last user row is still another turn.
+    assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], *older, *changed], settled) == LOST
+    assert recovery(None, FUSION, [*COMPACTED_HEAD[:1], NEXT, *changed], settled) == (registry_module._NEW_TURN, None)
