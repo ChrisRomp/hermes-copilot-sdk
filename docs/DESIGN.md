@@ -210,8 +210,12 @@ results and isn't an exact live hand-back:
   that isn't that nudge, or when the plugin closes. Ledgers are bounded:
   collection drops one older than the idle session TTL (30 minutes by
   default) and keeps at most 256, oldest dropped first; session-limit
-  pressure alone never drops one. A retry after its ledger expired is handled
-  with no live tool round. A batch that doesn't match
+  pressure alone never drops one. A ledger ages from the turn's last request:
+  a nudge that ends empty again refreshes it, as it does the session. A
+  dropped ledger takes its decision with it: the live session's settled round
+  is retired too, so a retry after its ledger expired or was evicted is
+  handled with no live tool round, never judged against the live copy. A
+  batch that doesn't match
   the round is refused as lost state only within the same turn (its last user
   message is the one that opened the turn; compression keeps it). A batch
   from another turn (a new user turn, or a Hermes fork sharing the session ID

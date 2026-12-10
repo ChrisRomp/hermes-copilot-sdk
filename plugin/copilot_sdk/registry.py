@@ -520,13 +520,20 @@ class Registry:
     def _prune_ledgers(self, exclude=None):
         """Bound the Fusion empty-stop ledgers: drop one older than the idle
         session TTL, then the oldest past _LEDGER_LIMIT. Never the
-        excluded key or one a request owns: its decision may be in progress."""
+        excluded key or one a request owns: its decision may be in progress.
+        A dropped ledger's decision goes with it: its live session's settled
+        round is retired too, so a retry of that turn is handled statelessly
+        rather than judged against the live (possibly hinted) copy."""
         expired_before = monotonic() - self.ttl
         for key, ledger in sorted(self._ledgers.items(), key=lambda item: _recorded(item[1])):
             if key == exclude or key in self._owners:
                 continue
             if _recorded(ledger) < expired_before or len(self._ledgers) > _LEDGER_LIMIT:
                 del self._ledgers[key]
+                if (state := self.sessions.get(key)) is not None and _settled_round(state) is not None:
+                    # Each round's finish sets no_answer afresh; clearing it
+                    # only retires _settled_round (and the turn's origins).
+                    state.turn.no_answer = False
 
     async def close(self):
         if self._collection is not None:
@@ -773,8 +780,11 @@ class Registry:
                 # The decision on Hermes's nudged retry outlives this state. A
                 # nudge that settles empty again keeps the round first
                 # accepted, not its hinted copy: Hermes's next retry drops the
-                # hint and is still that turn's round.
-                if not (nudge and key in self._ledgers):
+                # hint and is still that turn's round. The nudge is activity
+                # on that turn, so the ledger ages from it, like the session.
+                if nudge and (ledger := self._ledgers.get(key)) is not None:
+                    self._ledgers[key] = (*ledger[:3], monotonic())
+                else:
                     self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins,
                                           monotonic())
             else:

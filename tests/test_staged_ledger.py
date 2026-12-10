@@ -7,7 +7,7 @@ import pytest
 from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
-from copilot_sdk.registry import _round_matches
+from copilot_sdk.registry import _round_matches, _settled_round
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
 from test_handback import FUSION, USER, event, run
 
@@ -105,3 +105,52 @@ def test_a_retry_with_a_different_image_is_not_the_same_round():
     assert _round_matches(accepted, [USER, *_round("d1")])
     assert not _round_matches(accepted, [USER, *_round("d2")])
     assert not _round_matches(accepted, [USER, _round("d1")[0], {**_round("d1")[1], "images": ()}])
+
+
+# --- pruning a ledger retires the live settled round --------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("eviction", ["ttl", "count"])
+async def test_pruning_a_ledger_retires_the_live_settled_round(eviction):
+    # A nudge that ended empty again: the ledger keeps the round first
+    # accepted, the live state the hinted copy. Once the ledger goes, a retry
+    # of the turn is handled statelessly, never judged against that copy.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], STAGED_EMPTY, ANSWER)
+    await run(reg, [USER, assistant, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
+    ledger = reg._ledgers["sid"]
+    stamps = iter(range(1, 10 ** 6))
+
+    def crowd():  # one more ledger than the cap, all newer than "sid"'s
+        while eviction == "count" and len(reg._ledgers) <= registry_module._LEDGER_LIMIT:
+            n = next(stamps)
+            reg._ledgers[f"newer{n}"] = (*ledger[:3], ledger[3] + n)
+
+    if eviction == "ttl":
+        reg._ledgers["sid"] = (*ledger[:3], ledger[3] - reg.ttl - 1)
+    crowd()
+    # The key being admitted keeps its ledger and its settled round.
+    reg._prune_ledgers(exclude="sid")
+    assert "sid" in reg._ledgers and _settled_round(reg.sessions["sid"]) is not None
+    crowd()
+    await reg.collect()
+    assert "sid" not in reg._ledgers and "sid" in reg.sessions
+    assert _settled_round(reg.sessions["sid"]) is None
+    done = await run(reg, [USER, assistant, *replies], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and wire.calls[-1][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_nudge_that_ends_empty_again_refreshes_its_ledger(monkeypatch):
+    # The nudge is activity on the ledger's turn: the ledger ages from it, like
+    # the session, so it isn't collected while the session it decides lives.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], STAGED_EMPTY, ANSWER)
+    start = registry_module.monotonic()
+    monkeypatch.setattr(registry_module, "monotonic", lambda: start + reg.ttl / 2)
+    await run(reg, [USER, assistant, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
+    monkeypatch.setattr(registry_module, "monotonic", lambda: start + reg.ttl + 1)
+    await reg.collect()
+    assert "sid" in reg._ledgers
+    done = await run(reg, [USER, assistant, *replies], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and wire.calls[-1][1]["messages"] == []
