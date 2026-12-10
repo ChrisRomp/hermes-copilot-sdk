@@ -1370,8 +1370,10 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False, walk=No
     new turn (Hermes adds a user row only to open a turn; a steer rides on a
     tool result), even one repeating the prompt.
 
-    When the request keeps an opening as its prefix (images aside), that
-    decides. With no opening kept, as after compression, a user row after
+    A last user message restating the task after compaction (_restates_task)
+    is a continuation, not a new opening. Otherwise, when the request keeps
+    an opening as its prefix (images aside), that decides. With no opening
+    kept, as after compression, a user row after
     the last copy of the accepted round's declaration ends the turn
     (compression can rewrite the opening, not the rounds and user rows after
     it, and may keep an earlier turn's identical declaration); else the last
@@ -1389,8 +1391,17 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False, walk=No
     spends the one *walk* budget of the decision (a fresh one when not
     given); past it, _Undecided."""
     walk = walk or _Walk()
-    users = [m for m in incoming if _opens_turn(m)]
-    if not origins or not users:
+    # The latest user row, skipping standalone summaries. A restatement
+    # is positive evidence of continuation, not a new opening: check it
+    # before either a kept prefix or a declaration can suggest a boundary.
+    for user in reversed(incoming):
+        if user["role"] == "user" and _restates_task(user["content"]):
+            return True
+        if _opens_turn(user):
+            break
+    else:
+        return True
+    if not origins:
         return True
     kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)], walk=walk)]
     if kept:
@@ -1400,7 +1411,7 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False, walk=No
     openings = [row for origin in origins for row in _openings(origin)]
     if accepted and _user_after(accepted[0], incoming, openings, walk=walk):
         return False
-    return any(_same_rows([row], users[-1:], walk=walk) for row in openings)
+    return any(_same_rows([row], [user], walk=walk) for row in openings)
 
 
 def _opens_turn(row):
@@ -1419,6 +1430,15 @@ def _opens_turn(row):
 
 _SUMMARY_PREFIXES = ("[CONTEXT COMPACTION \u2014 REFERENCE ONLY]", "[CONTEXT SUMMARY]:")
 _SUMMARY_END = "--- END OF CONTEXT SUMMARY \u2014 respond to the message below, not the summary above ---"
+# Hermes v0.23.2 agent/context_compressor.py: _INFLIGHT_TASK_REPLAY_HEADER.
+_REPLAY_HEADER = ("[STILL IN PROGRESS — this is the active request, restated after the compaction boundary "
+                  "because it was not finished yet. Continue it; do not start over.]\n")
+
+
+def _restates_task(text):
+    """The compressor prepends the header to a standalone replay or appends
+    it and the active task's text after a summary carrier's end marker."""
+    return text.startswith(_REPLAY_HEADER) or text.partition(_SUMMARY_END)[2].lstrip().startswith(_REPLAY_HEADER)
 
 
 def _openings(origin):

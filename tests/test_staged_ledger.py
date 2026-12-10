@@ -626,6 +626,29 @@ def test_a_compaction_summary_after_the_opening_is_not_a_new_turn():
             registry_module._NEW_TURN, None)
 
 
+@pytest.mark.parametrize("role", ["user", "assistant"], ids=["merged", "standalone"])
+def test_a_restated_opening_is_still_the_settled_turn(role):
+    from agent.context_compressor import ContextCompressor, SUMMARY_PREFIX, _INFLIGHT_TASK_REPLAY_HEADER
+
+    compressor = ContextCompressor.__new__(ContextCompressor)
+    compressor.quiet_mode = True
+    summary = {"role": role, "content": SUMMARY_PREFIX + "\nfixture summary\n" + registry_module._SUMMARY_END}
+    rows = compressor._reappend_inflight_user_task([summary], deepcopy(IMAGE_FIRST))
+    head = [canonical(row, {}) for row in rows]
+    assert len(head) == (1 if role == "user" else 2)
+    assert _INFLIGHT_TASK_REPLAY_HEADER in head[-1]["content"]
+
+    declaration, result = accepted = _round("d1")
+    settled = _settled(accepted, [canonical(IMAGE_FIRST, {})])
+    # The retry no longer has the accepted result image. The marked user
+    # row isn't a new opening that could authorize importing the change.
+    changed = [declaration, _without_images(result)]
+    assert recovery(None, FUSION, [*head, *changed], settled) == LOST
+    assert recovery(None, FUSION, [*head, *EDITED], settled) == LOST
+    assert recovery(None, FUSION, [*head, *accepted], settled) == (registry_module._EMPTY_STOP_RETRY, None)
+    assert recovery(None, FUSION, [*head, NEXT, *EDITED], settled) == (registry_module._NEW_TURN, None)
+
+
 def test_an_edited_declaration_after_an_identical_earlier_one_fails_closed():
     # CCR r4868448893: compression kept an earlier turn's copy of the
     # declaration; the settled turn's own declaration came back edited. The

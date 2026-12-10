@@ -276,7 +276,13 @@ results and isn't an exact live hand-back:
   turn can reuse its IDs, arguments and results). Compression's standalone
   summary is not a user row here: Hermes v0.23.2 may insert it as one,
   marked by its summary prefix and end marker (a summary merged into a real
-  row leaves that row's text, so it still counts). When the last copy of
+  row leaves that row's text, so it still counts). When Hermes restates
+  the active request, its `[STILL IN PROGRESS — …]` header starts a new
+  user row or follows the end marker on a user-role summary. If that is
+  the latest user message (ignoring standalone summaries), treat it as a
+  continuation, not a new turn: the ledger still checks the round and
+  sign-in. A real user message after it is judged normally.
+  When the last copy of
   the declaration isn't the request's final one and the only user row after
   it is the settled turn's opening, the request can't be told from that
   turn with its declaration edited: it reads as the same turn, and its
