@@ -4,6 +4,7 @@ fork supersedes a stale ledger (#5), ledgers are bounded (#6), and a retry's
 images are part of the round (#4). No tool runs again in any of them."""
 import pytest
 
+from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
 from copilot_sdk.registry import _round_matches
@@ -67,6 +68,28 @@ async def test_a_changed_batch_in_the_same_turn_still_fails_closed():
     with pytest.raises(CopilotError, match="do not match a live SDK pause"):
         await run(reg, [USER, *ELSEWHERE], config=FUSION, tools=TOOLS, ticket=_fusion())
     assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
+# --- #6: bounded ledgers ------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_ledger_expires_with_the_session_ttl(monkeypatch):
+    reg, *_ = await _routing_stop([event("session.idle")])
+    assert "sid" in reg._ledgers
+    now = registry_module.monotonic()
+    monkeypatch.setattr(registry_module, "monotonic", lambda: now + reg.ttl + 1)
+    await reg.collect()
+    assert "sid" not in reg._ledgers
+
+
+@pytest.mark.asyncio
+async def test_ledgers_are_capped_oldest_first():
+    reg, *_ = await _routing_stop([event("session.idle")])
+    ledger = reg._ledgers["sid"]
+    for n in range(registry_module._LEDGER_LIMIT + 5):
+        reg._ledgers[f"old{n}"] = (*ledger[:3], ledger[3] - 100 + n)
+    await reg.collect()
+    assert len(reg._ledgers) == registry_module._LEDGER_LIMIT and "sid" in reg._ledgers and "old0" not in reg._ledgers
 
 
 # --- #4: images are part of the round ----------------------------------------

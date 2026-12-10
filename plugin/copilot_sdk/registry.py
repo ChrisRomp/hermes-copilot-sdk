@@ -33,6 +33,11 @@ _CLEANUP_WAIT = 45
 # again at most this often (its session's next request asks at once).
 _HELD_RECHECK = 30
 
+# Fusion empty-stop ledgers (docs/DESIGN.md#lost-live-state) expire with the
+# idle session TTL and are capped at this many, oldest first. Independent of
+# the session limit: session pressure alone never drops a ledger.
+_LEDGER_LIMIT = 256
+
 
 def interrupted(ticket):
     from tools.interrupt import is_thread_interrupted
@@ -142,7 +147,9 @@ class Registry:
         # origins. It decides Hermes's nudged retry of that round and outlives
         # the SDK session (collected, or dropped by a refusal) until the next
         # request of the session is sent, so neither memory pressure nor a
-        # refusal turns the retry stateless (past the grant gate).
+        # refusal turns the retry stateless (past the grant gate). Each also
+        # records when it was made: collect() expires it with the idle session
+        # TTL and caps their number (_prune_ledgers).
         self._ledgers = {}
         # Session IDs a dead runtime generation left in the shared home with
         # nothing to resume them; deleted once a live runtime can do it.
@@ -508,6 +515,18 @@ class Registry:
             if state and _collectable(state) and state.touched == touched and key not in self._owners:
                 del self.sessions[key]
                 await self._close(key, state)
+        self._prune_ledgers(exclude)
+
+    def _prune_ledgers(self, exclude=None):
+        """Bound the Fusion empty-stop ledgers: drop one older than the idle
+        session TTL, then the oldest past _LEDGER_LIMIT. Never the
+        excluded key or one a request owns: its decision may be in progress."""
+        expired_before = monotonic() - self.ttl
+        for key, ledger in sorted(self._ledgers.items(), key=lambda item: _recorded(item[1])):
+            if key == exclude or key in self._owners:
+                continue
+            if _recorded(ledger) < expired_before or len(self._ledgers) > _LEDGER_LIMIT:
+                del self._ledgers[key]
 
     async def close(self):
         if self._collection is not None:
@@ -756,7 +775,8 @@ class Registry:
                 # accepted, not its hinted copy: Hermes's next retry drops the
                 # hint and is still that turn's round.
                 if not (nudge and key in self._ledgers):
-                    self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins)
+                    self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins,
+                                          monotonic())
             else:
                 self._ledgers.pop(key, None)
             if not pending:
@@ -939,6 +959,11 @@ def _repeats_pause(state, incoming):
     # split bundled call, a fallback model) since it opened: the requests that
     # opened it still identify it.
     return any(same_history(origin, incoming) for origin in state.origins)
+
+
+def _recorded(ledger):
+    """When an empty-stop ledger was recorded (one without a time: long ago)."""
+    return ledger[3] if len(ledger) > 3 else float("-inf")
 
 
 def _turn_origins(state, ledger):
