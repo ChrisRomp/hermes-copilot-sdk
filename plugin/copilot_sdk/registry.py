@@ -519,7 +519,9 @@ class Registry:
 
     def _prune_ledgers(self, exclude=None):
         """Bound the Fusion empty-stop ledgers: drop one older than the idle
-        session TTL, then the oldest past _LEDGER_LIMIT. Never the
+        session TTL, then the oldest past _LEDGER_LIMIT. Run by every
+        collection and right after a ledger is recorded, so only ledgers
+        requests own can hold the count past the cap. Never the
         excluded key or one a request owns: its decision may be in progress.
         A dropped ledger's decision goes with it: its live session's settled
         round is retired too, so a retry of that turn is handled statelessly
@@ -789,6 +791,10 @@ class Registry:
                 else:
                     self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins,
                                           monotonic())
+                # This request's collection ran before the ledger was
+                # recorded: bound the count now (never this key, nor one a
+                # request owns), not at the next collection.
+                self._prune_ledgers(exclude=key)
             else:
                 self._ledgers.pop(key, None)
             if not pending:

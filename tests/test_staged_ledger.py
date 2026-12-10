@@ -15,7 +15,8 @@ from copilot_sdk.facade import _Ticket
 from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
 from copilot_sdk.registry import _round_matches, _same_rows, _same_turn, _settled_round, recovery
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
-from test_handback import COMPACTED_HEAD, EXPLICIT, FUSION, GRANTLESS, NUDGE, USER, event, run
+from test_handback import (COMPACTED_HEAD, EXPLICIT, FUSION, GRANTLESS, NUDGE, USER, _single_pause, event,
+                           make_registry, results, run)
 from test_vision import image_part, png
 
 TOOLS = ("fixture_lookup",)
@@ -97,6 +98,23 @@ async def test_ledgers_are_capped_oldest_first():
         reg._ledgers[f"old{n}"] = (*ledger[:3], ledger[3] - 100 + n)
     await reg.collect()
     assert len(reg._ledgers) == registry_module._LEDGER_LIMIT and "sid" in reg._ledgers and "old0" not in reg._ledgers
+
+
+@pytest.mark.asyncio
+async def test_recording_a_ledger_keeps_the_cap():
+    # The request's collection runs before its ledger is recorded: a full
+    # registry would sit one past the cap. Recording bounds it at once,
+    # dropping the oldest ledger no request owns, never the one recorded.
+    reg, wire = make_registry(_single_pause(route=False), [event("session.idle")])
+    paused = await run(reg, config=FUSION, tools=TOOLS, ticket=_fusion())
+    assistant, *replies = results(paused, content="executed")
+    stamp = registry_module.monotonic() - 100
+    for n in range(registry_module._LEDGER_LIMIT):
+        reg._ledgers[f"old{n}"] = ("fingerprint", [], (), stamp + n)
+    reg._owners["old0"] = object()  # a request decides on it: kept
+    await run(reg, [USER, assistant, *replies], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert len(reg._ledgers) == registry_module._LEDGER_LIMIT and "sid" in reg._ledgers
+    assert "old0" in reg._ledgers and "old1" not in reg._ledgers and "old2" in reg._ledgers
 
 
 # --- #4: images are part of the round ----------------------------------------

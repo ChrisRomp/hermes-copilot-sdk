@@ -209,7 +209,9 @@ results and isn't an exact live hand-back:
   judged, and refused, the same way. It ends with the session's next request
   that isn't that nudge, or when the plugin closes. Ledgers are bounded:
   collection drops one older than the idle session TTL (30 minutes by
-  default) and keeps at most 256, oldest dropped first; session-limit
+  default) and keeps at most 256, oldest dropped first, and recording a
+  ledger bounds the count again at once (a ledger a request owns, such as
+  the one just recorded, is never dropped); session-limit
   pressure alone never drops one. A ledger ages from the turn's last request:
   a nudge that ends empty again refreshes it, as it does the session, and
   hands it the origins that nudge carried (a nudge over compressed history
