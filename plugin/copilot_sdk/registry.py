@@ -1269,12 +1269,15 @@ def recovery(state, config, incoming, settled=None):
         settled = (state.config.fingerprint, accepted, state.origins)
     if settled is not None:
         fingerprint, accepted, origins = settled[:3]
-        if not _round_matches(accepted, incoming):
-            if not _same_turn(origins, incoming):
-                # Another turn's batch (a new user turn, or a Hermes fork
-                # sharing the session ID): the ledger is stale, not this
-                # turn's lost state. Handled statelessly; its ledger ends.
-                return _NEW_TURN, None
+        matched = _round_matches(accepted, incoming)
+        if not _same_turn(origins, incoming, accepted, ends_with_round=matched):
+            # Another turn's batch (a new user turn, or a Hermes fork
+            # sharing the session ID): the ledger is stale, not this turn's
+            # lost state or retry, even when it ends with a copy of the
+            # round (a later turn can reuse its IDs, arguments and
+            # results). Handled statelessly; its ledger ends.
+            return _NEW_TURN, None
+        if not matched:
             return None, _lost(state, config, incoming)
         if reason := _grant_refusal(fingerprint, config.fingerprint):
             return None, reason
@@ -1286,22 +1289,41 @@ _EMPTY_STOP_RETRY = "Hermes retried a turn that ended with an empty Fusion stop"
 _NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
 
 
-def _same_turn(origins, incoming):
+def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
     """Is *incoming* in the turn opened by *origins* (the requests that opened
-    a settled Fusion turn)? When it keeps an opening as its prefix (images
-    aside), it is that turn unless a user row follows the prefix: a new user
-    turn, even one repeating the prompt. With no opening kept, as after
-    compression, its last user message must be the one an opening ended with
-    (images aside): compression keeps that message, while a new user turn or
-    a Hermes fork (background review, /btw) ends with another. Without either
-    to compare, assume the same turn (the caller then fails closed)."""
+    a settled Fusion turn), whose *accepted* round settled it? One rule: a
+    user row after the turn's opening or after its accepted round begins a
+    new turn (Hermes adds a user row only to open a turn; a steer rides on a
+    tool result), even one repeating the prompt.
+
+    When the request keeps an opening as its prefix (images aside), that
+    decides. With no opening kept, as after compression, a user row after
+    the accepted round's declaration ends the turn (compression can rewrite
+    the opening, not the rounds and user rows after it); else the last user
+    message must be the one an opening ended with (images aside):
+    compression keeps that message, while a new user turn or a Hermes fork
+    (background review, /btw) ends with another. A request ending with the
+    round itself (*ends_with_round*) is then its retry: an identical earlier
+    round can't be told from it, and the ledger's sign-in check decides.
+    Without anything to compare, assume the same turn (the caller then fails
+    closed)."""
     users = [m for m in incoming if m["role"] == "user"]
     if not origins or not users:
         return True
     kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)])]
     if kept:
         return any(all(m["role"] != "user" for m in incoming[size:]) for size in kept)
+    if ends_with_round:
+        return True
+    if accepted and _user_after(accepted[0], incoming):
+        return False
     return any(origin and _same_rows(origin[-1:], users[-1:]) for origin in origins)
+
+
+def _user_after(row, incoming):
+    """Does a user row follow the first copy of *row* in *incoming*?"""
+    at = next((i for i, m in enumerate(incoming) if same_history([row], [m])), None)
+    return at is not None and any(m["role"] == "user" for m in incoming[at + 1:])
 
 
 # What Hermes v0.23.2 leaves in a request copy in place of an image part it

@@ -226,7 +226,14 @@ results and isn't an exact live hand-back:
   image-rejection stand-in), as Hermes resends a turn without images after a
   model rejects them; the round itself still compares its images, so such a
   retry is refused as lost state, never handled as a new turn that skips the
-  sign-in check. A batch from another turn (a new
+  sign-in check. One turn-boundary rule decides, checked before the round
+  is matched: a user row after the turn's opening (kept as a prefix) or,
+  with no opening kept, after the accepted round's declaration begins a new
+  turn (Hermes adds a user row only to open a turn; a steer rides on a tool
+  result), even when the request ends with a copy of the round (a later
+  turn can reuse its IDs, arguments and results). With no opening kept, a
+  request ending with the round is its retry (an identical earlier round
+  can't be told from it; the sign-in check decides). A batch from another turn (a new
   user turn, even one repeating the prompt, or a Hermes fork sharing the
   session ID such as a background review or `/btw`) finds the ledger stale:
   it is dropped and the request is handled with no live tool round, below.

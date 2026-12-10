@@ -2,6 +2,8 @@
 a nudge that ends empty again keeps the accepted round (#7), a new turn or a
 fork supersedes a stale ledger (#5), ledgers are bounded (#6), and a retry's
 images are part of the round (#4). No tool runs again in any of them."""
+from dataclasses import replace
+
 import pytest
 
 from copilot_sdk import registry as registry_module
@@ -10,7 +12,7 @@ from copilot_sdk.facade import _Ticket
 from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
 from copilot_sdk.registry import _round_matches, _same_turn, _settled_round, recovery
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
-from test_handback import COMPACTED_HEAD, FUSION, NUDGE, USER, event, run
+from test_handback import COMPACTED_HEAD, FUSION, GRANTLESS, NUDGE, USER, event, run
 
 TOOLS = ("fixture_lookup",)
 ANSWER = [event("assistant.message", content="Done."), event("session.idle")]
@@ -185,6 +187,48 @@ async def test_a_new_turn_repeating_the_prompt_supersedes_the_ledger():
     assert done.choices[0].message.content == "Done."
     assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
     assert wire.calls[-1][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_new_turn_reusing_the_round_is_not_its_retry():
+    # CCR r4867614699: a later user turn reuses the round's IDs, arguments
+    # and results, so the request ends with a copy of the accepted round. The
+    # preserved opening with a user row after it marks a new turn: handled
+    # statelessly, not refused under the old ledger's sign-in check.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER, cred=GRANTLESS)
+    done = await run(reg, [USER, assistant, *replies, NEXT, assistant, *replies], cred=GRANTLESS,
+                     config=replace(FUSION, fingerprint=GRANTLESS.fingerprint), tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
+
+
+@pytest.mark.asyncio
+async def test_a_new_turn_after_the_round_in_compressed_history_supersedes_the_ledger():
+    # CCR r4867614742: compression rewrote the opening, and the new turn
+    # repeats the prompt. The accepted round followed by a user row marks the
+    # new turn before last-user equality is consulted.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    summary = COMPACTED_HEAD[:1]
+    done = await run(reg, [*summary, USER, assistant, *replies, USER, *ELSEWHERE], config=FUSION, tools=TOOLS,
+                     ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and _creates(wire) == 2 and "sid" not in reg._ledgers
+
+
+def test_the_turn_boundary_rule_after_compression():
+    declaration, result = accepted = _round("d1")
+    summary, opening = COMPACTED_HEAD[:1], ([USER],)
+    # A user row after the accepted round: a new turn, even repeating the prompt.
+    assert not _same_turn(opening, [*summary, USER, *accepted, USER, *ELSEWHERE], accepted)
+    # No user row after it: the same turn (a changed batch fails closed).
+    assert _same_turn(opening, [*summary, USER, *ELSEWHERE], accepted)
+    # Ending with the round and no opening kept: its retry, whatever came
+    # before; the ledger's sign-in check decides.
+    assert _same_turn(opening, [*summary, USER, *accepted, USER, *accepted], accepted, ends_with_round=True)
+    # A kept opening decides either way.
+    assert not _same_turn(opening, [USER, *accepted, NEXT, *accepted], accepted, ends_with_round=True)
+    assert _same_turn(([USER, *accepted, NEXT],), [USER, *accepted, NEXT, *accepted], accepted,
+                      ends_with_round=True)
 
 
 @pytest.mark.asyncio
