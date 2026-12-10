@@ -9,8 +9,8 @@ from . import copies
 from .errors import (TIMEOUT_CODES, CopilotError, DeletedCancelled, HeldCancelled, PendingRejected, SessionDeleted,
                      SessionHeld, handback_failed, handback_timeout, map_error, pause_waiting, session_held,
                      session_limit, timeout_detail)
-from .reconcile import (Action, Decision, arguments, binary_results, blobs, canonical, json_text, reconcile,
-                        same_history, tool_reply)
+from .reconcile import (EVICTED_IMAGE, Action, Decision, arguments, binary_results, blobs, canonical, json_text,
+                        reconcile, retired, same_history, tool_reply)
 from .redact import describe
 from .turn import Turn
 
@@ -1286,20 +1286,51 @@ _NEW_TURN = "a new Hermes turn superseded an empty Fusion stop"
 
 def _same_turn(origins, incoming):
     """Is *incoming* in the turn opened by *origins* (the requests that opened
-    a settled Fusion turn)? When it keeps an opening as its prefix (image
-    eviction aside), it is that turn unless a user row follows the prefix:
-    a new user turn, even one repeating the prompt. With no opening kept,
-    as after compression, its last user message must be the one an opening
-    ended with: compression keeps that message, while a new user turn or a
-    Hermes fork (background review, /btw) ends with another. Without either
+    a settled Fusion turn)? When it keeps an opening as its prefix (images
+    aside), it is that turn unless a user row follows the prefix: a new user
+    turn, even one repeating the prompt. With no opening kept, as after
+    compression, its last user message must be the one an opening ended with
+    (images aside): compression keeps that message, while a new user turn or
+    a Hermes fork (background review, /btw) ends with another. Without either
     to compare, assume the same turn (the caller then fails closed)."""
     users = [m for m in incoming if m["role"] == "user"]
     if not origins or not users:
         return True
-    kept = [len(origin) for origin in origins if origin and same_history(origin, incoming[:len(origin)])]
+    kept = [len(origin) for origin in origins if origin and _same_rows(origin, incoming[:len(origin)])]
     if kept:
         return any(all(m["role"] != "user" for m in incoming[size:]) for size in kept)
-    return any(origin and origin[-1] == users[-1] for origin in origins)
+    return any(origin and _same_rows(origin[-1:], users[-1:]) for origin in origins)
+
+
+# What Hermes v0.23.2 leaves in a request copy in place of an image part it
+# drops: the send-path eviction (agent/context_compressor.py,
+# evict_stale_outbound_tool_images), compression's media strip
+# (_strip_historical_media) and the retry after a model rejects images
+# (agent/message_sanitization.py, _strip_images_from_messages, whose stand-in
+# fills a tool row left empty; its other rows just lose their image parts).
+_IMAGE_STAND_INS = (EVICTED_IMAGE, "[Attached image \u2014 stripped after compression]",
+                    "[image content removed \u2014 server does not support images]")
+
+
+def _same_rows(known, incoming):
+    """same_history for turn identity: a row may also come back without its
+    images, each dropped or replaced by one of Hermes's stand-ins. Turn
+    identity only: a round still compares its images (_round_matches)."""
+    return len(known) == len(incoming) and all(a == b or retired(a, b) or _imageless(a, b)
+                                               for a, b in zip(known, incoming))
+
+
+def _imageless(known, row):
+    """Is *row* the user or tool row *known* with its images dropped, as
+    Hermes resends a request after a model rejects images?"""
+    if (row.get("role") not in {"user", "tool"} or row.get("role") != known.get("role") or row.get("images")
+            or not known.get("images") or row.get("tool_call_id") != known.get("tool_call_id")
+            or not row["content"].startswith(known["content"])):
+        return False
+    rest = row["content"][len(known["content"]):]
+    for stand_in in _IMAGE_STAND_INS:
+        rest = rest.replace(stand_in, "")
+    return not rest.strip()
 
 
 def _settled_round(state):

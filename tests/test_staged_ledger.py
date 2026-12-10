@@ -8,9 +8,9 @@ from copilot_sdk import registry as registry_module
 from copilot_sdk.errors import CopilotError
 from copilot_sdk.facade import _Ticket
 from copilot_sdk.reconcile import EVICTED_IMAGE, canonical
-from copilot_sdk.registry import _round_matches, _same_turn, _settled_round
+from copilot_sdk.registry import _round_matches, _same_turn, _settled_round, recovery
 from test_empty_after_tools import ELSEWHERE, NEXT, _creates, _nudged, _routing_stop
-from test_handback import COMPACTED_HEAD, FUSION, USER, event, run
+from test_handback import COMPACTED_HEAD, FUSION, NUDGE, USER, event, run
 
 TOOLS = ("fixture_lookup",)
 ANSWER = [event("assistant.message", content="Done."), event("session.idle")]
@@ -215,3 +215,49 @@ async def test_a_retry_with_a_changed_declaration_fails_closed():
     with pytest.raises(CopilotError, match="do not match a live SDK pause"):
         await run(reg, [USER, changed, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
     assert len(wire.replies) == 1 and _creates(wire) == 1
+
+
+# --- a retry that drops images is still the settled turn ------------------------
+
+# Hermes v0.23.2 resends a request without images after a model rejects them
+# (agent/turn_recovery.py; agent/message_sanitization.py,
+# _strip_images_from_messages): every row loses its image parts, and a tool
+# row left empty gets a stand-in.
+STRIPPED_TOOL = "[image content removed \u2014 server does not support images]"
+PICTURED = {**USER, "images": (("u1", "image/png", 3),)}
+LOST = (None, "results do not match a live SDK pause")
+
+
+def _without_images(row, content=None):
+    out = {key: value for key, value in row.items() if key != "images"}
+    return out if content is None else dict(out, content=content)
+
+
+def _settled(accepted, *origins):
+    return (FUSION.fingerprint, accepted, origins)
+
+
+def test_an_image_stripped_retry_of_the_settled_turn_fails_closed():
+    # CCR r4867614625: the opening and the accepted result both lose their
+    # images. Still the settled turn: refused as lost state under its ledger,
+    # never handled as a new turn that skips the sign-in check.
+    declaration, result = accepted = _round("d1")
+    stripped = [_without_images(PICTURED), declaration, _without_images(result, "shot" + NUDGE)]
+    assert recovery(None, FUSION, stripped, _settled(accepted, [PICTURED])) == LOST
+    only_image = dict(result, content="")
+    stripped = [_without_images(PICTURED), declaration, _without_images(only_image, STRIPPED_TOOL + NUDGE)]
+    assert recovery(None, FUSION, stripped, _settled([declaration, only_image], [PICTURED])) == LOST
+
+
+def test_same_turn_reads_an_opening_through_dropped_images():
+    stripped = _without_images(PICTURED)
+    placeholder = _without_images(PICTURED, PICTURED["content"] + "\n[Attached image \u2014 stripped after compression]")
+    for opening in (stripped, placeholder):
+        assert _same_turn(([PICTURED],), [opening, *ELSEWHERE])
+        assert _same_turn(([*COMPACTED_HEAD[:-1], PICTURED],), [*COMPACTED_HEAD[:-1], opening, *ELSEWHERE])
+        assert _same_turn(([PICTURED],), [*COMPACTED_HEAD[:-1], opening, *ELSEWHERE])
+        assert not _same_turn(([PICTURED],), [opening, *ELSEWHERE, NEXT, *ELSEWHERE])
+    # Other text, or other images, is another message.
+    other_image = {**PICTURED, "images": (("u2", "image/png", 3),)}
+    for other in (NEXT, other_image, _without_images(PICTURED, "Use the fixture again")):
+        assert not _same_turn(([PICTURED],), [*COMPACTED_HEAD[:-1], other, *ELSEWHERE])

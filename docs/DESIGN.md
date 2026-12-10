@@ -217,9 +217,14 @@ results and isn't an exact live hand-back:
   handled with no live tool round, never judged against the live copy. A
   batch that doesn't match the round is refused as lost state only within
   the same turn: the request keeps the history that opened the turn as its
-  prefix (image eviction aside) with no user message after it, or, when
-  compression rewrote that history, its last user message is the one that
-  opened the turn (compression keeps it). A batch from another turn (a new
+  prefix with no user message after it, or, when compression rewrote that
+  history, its last user message is the one that opened the turn
+  (compression keeps it). Both comparisons read a user or tool row through
+  dropped images (removed, or replaced by Hermes's eviction, compression or
+  image-rejection stand-in), as Hermes resends a turn without images after a
+  model rejects them; the round itself still compares its images, so such a
+  retry is refused as lost state, never handled as a new turn that skips the
+  sign-in check. A batch from another turn (a new
   user turn, even one repeating the prompt, or a Hermes fork sharing the
   session ID such as a background review or `/btw`) finds the ledger stale:
   it is dropped and the request is handled with no live tool round, below.
