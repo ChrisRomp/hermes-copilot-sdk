@@ -823,6 +823,24 @@ def test_one_decision_shares_one_stand_in_walk_budget():
     assert recovery(None, FUSION, changed, _settled(accepted, origins[0])) == (registry_module._NEW_TURN, None)
 
 
+def test_a_decision_reads_each_row_once_against_many_openings(monkeypatch):
+    # CCR r4878184162: an origin ending with many image-only rows offers
+    # each as an opening (_openings). Each failed comparison split and
+    # projected the whole prompt again, unbudgeted: history × prompt. One
+    # decision reads each row's lines once (_Walk.read).
+    seen = []
+    project = registry_module._text_lines
+    monkeypatch.setattr(registry_module, "_text_lines", lambda lines: seen.append(len(lines)) or project(lines))
+    origin = [USER, *(canonical({"role": "user", "content": [_url(n)]}, {}) for n in range(200))]
+    assert len(registry_module._openings(origin)) == 201
+    prompt = {"role": "user", "content": LINES}
+    declaration, result = accepted = _round("d1")
+    changed = [prompt, declaration, _round("d2")[1]]
+    assert recovery(None, FUSION, changed, _settled(accepted, origin)) == (registry_module._NEW_TURN, None)
+    assert seen.count(20_000) == 1
+    assert sum(seen) < 20_000 + 2 * len(origin)
+
+
 def _pictured_history(turns):
     # A long conversation whose every user row had images, a data image and
     # an image URL; the request carries compression's copy of each (stand-ins).

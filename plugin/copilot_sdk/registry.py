@@ -1529,10 +1529,10 @@ def _imageless(known, row, *, walk, suffix=False):
     if (row.get("role") not in {"user", "tool"} or row.get("role") != known.get("role") or row.get("images")
             or row.get("tool_call_id") != known.get("tool_call_id")):
         return False
-    want = known["content"].split("\n")
+    want = walk.read(known["content"])[0]
     if not known.get("images") and not any(map(_image_url_line, want)):
         return False
-    return _strips_to(row["content"].split("\n"), want, len(known.get("images", ())),
+    return _strips_to(row["content"], known["content"], len(known.get("images", ())),
                       trim=row["role"] == "user", walk=walk, suffix=suffix)
 
 
@@ -1570,20 +1570,31 @@ class _Walk:
     row it reads through its stand-ins (_strips_to), across all origins and
     checks: _WALK_STATES for the decision, plus _WALK_PER_LINE per line of
     each row walked. Past it, the decision is undecided (_Undecided). Made
-    per decision (recovery), never shared between requests."""
+    per decision (recovery), never shared between requests. It also keeps
+    each row text's lines (read), so a decision comparing one prompt with
+    many openings splits and projects it once: work grows with history
+    plus prompt, not their product."""
 
-    __slots__ = ("allowed", "spent")
+    __slots__ = ("allowed", "spent", "_read")
 
     def __init__(self):
-        self.allowed, self.spent = _WALK_STATES, 0
+        self.allowed, self.spent, self._read = _WALK_STATES, 0, {}
+
+    def read(self, text):
+        """*text*'s lines and their _text_lines, made once per decision."""
+        got = self._read.get(text)
+        if got is None:
+            lines = text.split("\n")
+            got = self._read[text] = (lines, _text_lines(lines))
+        return got
 
 
-def _strips_to(lines, want, images, *, trim, walk, suffix=False):
-    """Can the row text *lines* be the known text *want* once Hermes's
-    stand-ins are removed from *lines* and image-URL lines from *want*
-    (at most one stand-in per image: per data image, plus per URL line
+def _strips_to(row, known, images, *, trim, walk, suffix=False):
+    """Can the row text *row* be the known text *known* once Hermes's
+    stand-ins are removed from its lines and image-URL lines from the known
+    one's (at most one stand-in per image: per data image, plus per URL line
     gone), comparing the two as canonical() would join them (trimmed, with
-    *trim*)? *suffix* lets *lines* go on after the last line of *want*.
+    *trim*)? *suffix* lets the row go on after the known text's last line.
 
     A walk over both line lists, not a greedy scan: with trimming, which
     line a stand-in replaced changes what the rest must equal. Its states
@@ -1591,14 +1602,15 @@ def _strips_to(lines, want, images, *, trim, walk, suffix=False):
     follow the two lists line for line, except where a run of stand-ins
     meets a run of URL lines (or, trimming, of edge blanks): those pair
     every way, so the walk can grow with the square of a run. The lines
-    it can keep must agree first (_text_lines), which tells most other rows
-    apart before any walk; each walk adds its lines' share to the decision's
+    it can keep must agree first (_text_lines, read once per row text for
+    the decision: _Walk.read), which tells most other rows apart before any
+    walk; each walk adds its lines' share to the decision's
     *walk* budget and spends one per state, and past it the walk stops
     undecided (_Undecided). Phase 0 has kept nothing yet, so
     blank lines and a line's indentation still fall to trimming; phase 1
     compares lines exactly; phase 2 has kept the last line, so only
     trailing blanks, stand-ins and URL lines remain."""
-    have, need = _text_lines(lines), _text_lines(want)
+    (lines, have), (want, need) = walk.read(row), walk.read(known)
     if (have[:len(need)] if suffix else have) != need:
         return False
     n, m, urls = len(lines), len(want), sum(map(_image_url_line, want))

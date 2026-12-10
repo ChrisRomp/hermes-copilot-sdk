@@ -249,7 +249,9 @@ results and isn't an exact live hand-back:
   so such a retry is refused as lost state, never handled as a new turn
   that skips the sign-in check. Reading a row through stand-ins is
   bounded: the row's text lines (blanks, stand-ins and `[Image URL: …]`
-  lines aside) must equal the known row's before any search, and the
+  lines aside) must equal the known row's before any search (each row's
+  text is split and projected once per decision, so comparing one prompt
+  with many openings costs history plus prompt, not their product), and the
   search, which can pair a run of stand-ins with a run of URL lines every
   way, shares one budget per decision across every row, origin and check
   it reads: 65,536 states, plus 4 per line of each row searched (a hundred
