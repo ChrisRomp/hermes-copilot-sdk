@@ -856,3 +856,27 @@ def test_a_batch_only_a_dropped_origin_could_place_fails_closed():
     retry = [*_rewrite(registry_module._ORIGIN_LIMIT), *accepted]
     assert recovery(None, FUSION, retry, (FUSION.fingerprint, accepted, origins)) == (
         registry_module._EMPTY_STOP_RETRY, None)
+
+
+@pytest.mark.asyncio
+async def test_a_ledger_live_at_admission_outlasts_the_cleanup_wait(monkeypatch):
+    # CCR r4878183776: the request waits for an evicted handle's cleanup
+    # (_settled) after admission. A ledger live when the request was admitted
+    # stays live for its decision however long that wait: a changed sign-in
+    # is still refused under it, never rebuilt statelessly.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    clock = [registry_module.monotonic()]
+    monkeypatch.setattr(registry_module, "monotonic", lambda: clock[0])
+    reg._ledgers["sid"] = (*reg._ledgers["sid"][:3], clock[0] - reg.ttl + 1)
+    settled = reg._settled
+
+    async def slow(key, ticket):
+        await settled(key, ticket)
+        clock[0] += 2  # the TTL passes during the wait
+
+    reg._settled = slow
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    with pytest.raises(CopilotError) as caught:
+        await run(reg, [USER, assistant, *_nudged(replies)], config=signed_out, tools=TOOLS, ticket=_fusion())
+    assert "sign-in changed" in str(caught.value)
+    assert len(wire.replies) == 1 and _creates(wire) == 1

@@ -214,7 +214,10 @@ results and isn't an exact live hand-back:
   the one just recorded, is never dropped); session-limit
   pressure alone never drops one. A request arriving after its ledger's TTL
   reads it as absent though no collection has run since: admission drops
-  it as collection would, before anything reads it. A ledger ages from the turn's last request:
+  it as collection would, before anything reads it. The TTL is judged
+  against the time the request was admitted, before it waits for an
+  evicted handle's cleanup: a ledger live then stays for its decision.
+  A ledger ages from the turn's last request:
   a nudge that ends empty again refreshes it, as it does the session, and
   hands it the origins that nudge carried (a nudge over compressed history
   adds that history's opening), keeping the round first accepted. A turn

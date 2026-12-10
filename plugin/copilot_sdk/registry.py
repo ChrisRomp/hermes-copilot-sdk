@@ -546,13 +546,15 @@ class Registry:
             if _recorded(ledger) < expired_before or len(self._ledgers) > _LEDGER_LIMIT:
                 self._drop_ledger(key)
 
-    def _expire_ledger(self, key):
-        """At admission, treat *key*'s ledger past the idle session TTL as
-        absent though no collection has dropped it yet (collection spares a
-        key its request owns): dropped as _prune_ledgers drops one, its live
-        settled round retired, so the request is handled statelessly. Only
-        at admission: a ledger live then stays for that request's decision."""
-        if (ledger := self._ledgers.get(key)) is not None and _recorded(ledger) < monotonic() - self.ttl:
+    def _expire_ledger(self, key, admitted):
+        """Treat *key*'s ledger already past the idle session TTL when its
+        request was admitted (*admitted*, read before any await) as absent
+        though no collection has dropped it yet (collection spares a key its
+        request owns): dropped as _prune_ledgers drops one, its live settled
+        round retired, so the request is handled statelessly. A ledger live
+        at admission stays for that request's decision, however long the
+        cleanup wait before it (_settled) takes."""
+        if (ledger := self._ledgers.get(key)) is not None and _recorded(ledger) < admitted - self.ttl:
             self._drop_ledger(key)
 
     def _drop_ledger(self, key):
@@ -579,9 +581,12 @@ class Registry:
         if key in self._owners:
             raise handback_failed("another request owns this Hermes session")
         owner = self._admit(key)
+        # Read before any await: the ledger's TTL is judged at admission, so
+        # the cleanup wait (_settled) can't expire a ledger live then.
+        admitted = monotonic()
         try:
             await self._settled(key, ticket)
-            self._expire_ledger(key)
+            self._expire_ledger(key, admitted)
             return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
                                    display_names=display_names, media=media)
         except SessionHeld:
