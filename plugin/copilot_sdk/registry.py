@@ -531,11 +531,23 @@ class Registry:
             if key == exclude or key in self._owners:
                 continue
             if _recorded(ledger) < expired_before or len(self._ledgers) > _LEDGER_LIMIT:
-                del self._ledgers[key]
-                if (state := self.sessions.get(key)) is not None and _settled_round(state) is not None:
-                    # Each round's finish sets no_answer afresh; clearing it
-                    # only retires _settled_round (and the turn's origins).
-                    state.turn.no_answer = False
+                self._drop_ledger(key)
+
+    def _expire_ledger(self, key):
+        """At admission, treat *key*'s ledger past the idle session TTL as
+        absent though no collection has dropped it yet (collection spares a
+        key its request owns): dropped as _prune_ledgers drops one, its live
+        settled round retired, so the request is handled statelessly. Only
+        at admission: a ledger live then stays for that request's decision."""
+        if (ledger := self._ledgers.get(key)) is not None and _recorded(ledger) < monotonic() - self.ttl:
+            self._drop_ledger(key)
+
+    def _drop_ledger(self, key):
+        del self._ledgers[key]
+        if (state := self.sessions.get(key)) is not None and _settled_round(state) is not None:
+            # Each round's finish sets no_answer afresh; clearing it only
+            # retires _settled_round (and the turn's origins).
+            state.turn.no_answer = False
 
     async def close(self):
         if self._collection is not None:
@@ -556,6 +568,7 @@ class Registry:
         owner = self._admit(key)
         try:
             await self._settled(key, ticket)
+            self._expire_ledger(key)
             return await self._run(key, config, incoming, credential=credential, tools=tools, ticket=ticket,
                                    display_names=display_names, media=media)
         except SessionHeld:

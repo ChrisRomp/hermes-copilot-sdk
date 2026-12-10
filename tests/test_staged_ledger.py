@@ -117,6 +117,34 @@ async def test_recording_a_ledger_keeps_the_cap():
     assert "old0" in reg._ledgers and "old1" not in reg._ledgers and "old2" in reg._ledgers
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expired", ["with-session", "ledger-only"])
+async def test_a_ledger_past_its_ttl_is_absent_for_the_request_it_would_decide(monkeypatch, expired):
+    # No collection ran since the ledger's TTL passed: the request arriving
+    # now reads it as absent, its live settled round retired with it, so a
+    # changed batch is handled statelessly rather than refused as lost state.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    ledger = reg._ledgers["sid"]
+    if expired == "with-session":
+        now = registry_module.monotonic()
+        monkeypatch.setattr(registry_module, "monotonic", lambda: now + reg.ttl + 1)
+    else:
+        reg._ledgers["sid"] = (*ledger[:3], ledger[3] - reg.ttl - 1)
+    done = await run(reg, [USER, *ELSEWHERE], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and "sid" not in reg._ledgers and wire.calls[-1][1]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_live_ledger_is_kept_through_its_request():
+    # Admission drops only an expired ledger: a nudge arriving in time
+    # still continues the settled round it decides.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    done = await run(reg, [USER, assistant, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and wire.calls[-1][1]["messages"] == []
+
+
 # --- #4: images are part of the round ----------------------------------------
 
 def _round(digest):
@@ -153,7 +181,8 @@ async def test_pruning_a_ledger_retires_the_live_settled_round(eviction):
     if eviction == "ttl":
         reg._ledgers["sid"] = (*ledger[:3], ledger[3] - reg.ttl - 1)
     crowd()
-    # The key being admitted keeps its ledger and its settled round.
+    # Collection spares the key being admitted (excluded): its ledger and
+    # settled round stay (admission itself retires an expired one).
     reg._prune_ledgers(exclude="sid")
     assert "sid" in reg._ledgers and _settled_round(reg.sessions["sid"]) is not None
     crowd()
