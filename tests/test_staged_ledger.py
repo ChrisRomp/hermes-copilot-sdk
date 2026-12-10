@@ -662,6 +662,27 @@ def test_an_edited_declaration_after_an_identical_earlier_one_fails_closed():
         registry_module._NEW_TURN, None)
 
 
+def test_an_edited_declaration_after_older_turns_and_an_identical_declaration_fails_closed():
+    # CCR r4878184067: compression kept an earlier turn's copy of the
+    # declaration and several user turns after it before the settled
+    # turn's opening. The last user row is still that opening: the same
+    # turn, its edited batch refused as lost state, never imported (even
+    # after a sign-in change).
+    declaration, result = accepted = _round("d1")
+    answer = {"role": "assistant", "content": "Earlier answer."}
+    other = {"role": "user", "content": "Check another fixture"}
+    head = [*COMPACTED_HEAD[:1], declaration, result, NEXT, answer, other, answer]
+    settled = _settled(accepted, [USER])
+    assert recovery(None, FUSION, [*head, USER, *EDITED], settled) == LOST
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    assert recovery(None, signed_out, [*head, USER, *EDITED], settled) == LOST
+    assert recovery(None, signed_out, [*head, USER, *accepted], settled) == (
+        None, "the Copilot sign-in changed during a tool pause")
+    # Another prompt last is still a new turn, after the opening or not.
+    for tail in ([USER, answer, NEXT], [NEXT]):
+        assert recovery(None, FUSION, [*head, *tail, *EDITED], settled) == (registry_module._NEW_TURN, None)
+
+
 def test_a_deleted_image_only_opening_is_still_the_settled_turn():
     # CCR r4868448938: Hermes's image-rejection retry deletes a user row left
     # empty (agent/message_sanitization.py, _strip_images_from_messages), so

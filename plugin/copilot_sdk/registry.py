@@ -1470,10 +1470,11 @@ def _user_after(row, incoming, openings=(), *, walk):
     copy is the one that opened the settled turn.
 
     When that copy isn't the request's final declaration (the settled
-    turn's own came back edited) and the one user row after it is the
+    turn's own came back edited) and the last user row after it is the
     settled turn's opening (*openings*, images aside), the request can't be
     told from that turn: it reads as the same turn, and an unmatched batch
-    is lost state. A new turn that repeats the prompt verbatim after an
+    is lost state. Compression may keep other turns between the old copy
+    and that opening. A new turn that repeats the prompt verbatim after an
     identical earlier declaration, compressed so its opening isn't kept, is
     refused for it rather than handled statelessly. Reading through
     stand-ins spends the decision's *walk* budget."""
@@ -1483,7 +1484,7 @@ def _user_after(row, incoming, openings=(), *, walk):
     after = [m for m in incoming[at + 1:] if _opens_turn(m)]
     final = next((i for i in range(len(incoming) - 1, -1, -1)
                   if incoming[i]["role"] == "assistant" and incoming[i].get("tool_calls")), None)
-    if at != final and len(after) == 1 and any(_same_rows([opening], after, walk=walk) for opening in openings):
+    if at != final and after and any(_same_rows([opening], after[-1:], walk=walk) for opening in openings):
         return False
     return bool(after)
 

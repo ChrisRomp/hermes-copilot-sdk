@@ -283,8 +283,9 @@ results and isn't an exact live hand-back:
   continuation, not a new turn: the ledger still checks the round and
   sign-in. A real user message after it is judged normally.
   When the last copy of
-  the declaration isn't the request's final one and the only user row after
-  it is the settled turn's opening, the request can't be told from that
+  the declaration isn't the request's final one and the last user row after
+  it is the settled turn's opening (compression may keep other turns
+  between them), the request can't be told from that
   turn with its declaration edited: it reads as the same turn, and its
   batch is refused as lost state. The cost: a compressed new turn that
   repeats the prompt verbatim after an identical earlier declaration is
