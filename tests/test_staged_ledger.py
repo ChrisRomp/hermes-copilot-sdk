@@ -225,6 +225,12 @@ def test_the_turn_boundary_rule_after_compression():
     # Ending with the round and no opening kept: its retry, whatever came
     # before; the ledger's sign-in check decides.
     assert _same_turn(opening, [*summary, USER, *accepted, USER, *accepted], accepted, ends_with_round=True)
+    # A batch reusing the declaration after a user row: the last copy is the
+    # boundary, so the last user message decides (the prompt repeated fails
+    # closed as the same turn's lost state).
+    reused = [declaration, {**result, "content": "other shot"}]
+    assert not _same_turn(opening, [*summary, USER, *accepted, NEXT, *reused], accepted)
+    assert _same_turn(opening, [*summary, USER, *accepted, USER, *reused], accepted)
     # A kept opening decides either way.
     assert not _same_turn(opening, [USER, *accepted, NEXT, *accepted], accepted, ends_with_round=True)
     assert _same_turn(([USER, *accepted, NEXT],), [USER, *accepted, NEXT, *accepted], accepted,
@@ -321,3 +327,21 @@ def test_same_turn_reads_an_opening_through_dropped_images():
     other_image = {**PICTURED, "images": (("u2", "image/png", 3),)}
     for other in (NEXT, other_image, _without_images(PICTURED, "Use the fixture again")):
         assert not _same_turn(([PICTURED],), [*COMPACTED_HEAD[:-1], other, *ELSEWHERE])
+
+
+# --- the boundary is the last copy of the declaration ---------------------------
+
+def test_an_earlier_copy_of_the_declaration_is_not_the_turn_boundary():
+    # CCR r4868109068: compression kept an earlier turn that made the same
+    # declaration. The user row after that older copy opened the settled
+    # turn; it is not a new turn. The image-stripped retry keeps the ledger
+    # and is refused as lost state, never imported statelessly.
+    declaration, result = accepted = _round("d1")
+    summary, earlier = COMPACTED_HEAD[:1], {"role": "user", "content": "Check the fixture"}
+    older = [earlier, declaration, _without_images(result, "earlier shot")]
+    retry = [*summary, *older, _without_images(PICTURED), declaration, _without_images(result, "shot" + NUDGE)]
+    settled = _settled(accepted, [*older, PICTURED])
+    assert recovery(None, FUSION, retry, settled) == LOST
+    # A user row after the last copy still begins a new turn.
+    later = [*retry[:-1], result, NEXT, *ELSEWHERE]
+    assert recovery(None, FUSION, later, settled) == (registry_module._NEW_TURN, None)

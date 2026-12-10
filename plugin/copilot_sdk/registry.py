@@ -1298,9 +1298,10 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
 
     When the request keeps an opening as its prefix (images aside), that
     decides. With no opening kept, as after compression, a user row after
-    the accepted round's declaration ends the turn (compression can rewrite
-    the opening, not the rounds and user rows after it); else the last user
-    message must be the one an opening ended with (images aside):
+    the last copy of the accepted round's declaration ends the turn
+    (compression can rewrite the opening, not the rounds and user rows after
+    it, and may keep an earlier turn's identical declaration); else the last
+    user message must be the one an opening ended with (images aside):
     compression keeps that message, while a new user turn or a Hermes fork
     (background review, /btw) ends with another. A request ending with the
     round itself (*ends_with_round*) is then its retry: an identical earlier
@@ -1321,8 +1322,11 @@ def _same_turn(origins, incoming, accepted=(), *, ends_with_round=False):
 
 
 def _user_after(row, incoming):
-    """Does a user row follow the first copy of *row* in *incoming*?"""
-    at = next((i for i, m in enumerate(incoming) if same_history([row], [m])), None)
+    """Does a user row follow the last copy of *row* in *incoming*? Only the
+    last copy can be the accepted round's: compression may keep an earlier
+    turn that made the same declaration, and the user row after that older
+    copy is the one that opened the settled turn."""
+    at = next((i for i in range(len(incoming) - 1, -1, -1) if same_history([row], [incoming[i]])), None)
     return at is not None and any(m["role"] == "user" for m in incoming[at + 1:])
 
 

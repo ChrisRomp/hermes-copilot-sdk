@@ -228,9 +228,11 @@ results and isn't an exact live hand-back:
   retry is refused as lost state, never handled as a new turn that skips the
   sign-in check. One turn-boundary rule decides, checked before the round
   is matched: a user row after the turn's opening (kept as a prefix) or,
-  with no opening kept, after the accepted round's declaration begins a new
-  turn (Hermes adds a user row only to open a turn; a steer rides on a tool
-  result), even when the request ends with a copy of the round (a later
+  with no opening kept, after the last copy of the accepted round's
+  declaration begins a new turn (Hermes adds a user row only to open a
+  turn; a steer rides on a tool result; compression may keep an earlier
+  turn's identical declaration, followed by the user row that opened this
+  one), even when the request ends with a copy of the round (a later
   turn can reuse its IDs, arguments and results). With no opening kept, a
   request ending with the round is its retry (an identical earlier round
   can't be told from it; the sign-in check decides). A batch from another turn (a new
