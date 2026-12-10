@@ -1,6 +1,6 @@
 name: copilot-sdk
 kind: model-provider
-version: 0.1.0
+version: 0.1.1
 description: >
   GitHub Copilot model provider for Hermes built on the official Copilot SDK:
   Copilot Fusion, an account-policy-aware model catalog, native Hermes tools,
