@@ -157,6 +157,22 @@ async def test_a_nudge_that_ends_empty_again_refreshes_its_ledger(monkeypatch):
     assert len(wire.replies) == 1 and wire.calls[-1][1]["messages"] == []
 
 
+@pytest.mark.asyncio
+async def test_a_nudge_over_compressed_history_refreshes_the_ledger_origins():
+    # CCR r4867614666: the nudge rebuilt over compressed history and ended
+    # empty again. The ledger keeps the accepted round but takes the
+    # compressed opening, so a new turn that keeps that history and repeats
+    # the prompt is a new turn, not the settled turn's lost state.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], STAGED_EMPTY, ANSWER)
+    await run(reg, [*COMPACTED_HEAD, assistant, *_nudged(replies)], config=FUSION, tools=TOOLS, ticket=_fusion())
+    fingerprint, accepted, origins = reg._ledgers["sid"][:3]
+    assert accepted[-1]["content"] == replies[-1]["content"] and list(COMPACTED_HEAD) in origins
+    done = await run(reg, [*COMPACTED_HEAD, assistant, *replies, USER, *ELSEWHERE], config=FUSION, tools=TOOLS,
+                     ticket=_fusion())
+    assert done.choices[0].message.content == "Done."
+    assert len(wire.replies) == 1 and "sid" not in reg._ledgers and wire.calls[-1][1]["messages"] == []
+
+
 # --- a new user turn after a preserved opening ---------------------------------
 
 @pytest.mark.asyncio

@@ -211,7 +211,9 @@ results and isn't an exact live hand-back:
   collection drops one older than the idle session TTL (30 minutes by
   default) and keeps at most 256, oldest dropped first; session-limit
   pressure alone never drops one. A ledger ages from the turn's last request:
-  a nudge that ends empty again refreshes it, as it does the session. A
+  a nudge that ends empty again refreshes it, as it does the session, and
+  hands it the origins that nudge carried (a nudge over compressed history
+  adds that history's opening), keeping the round first accepted. A
   dropped ledger takes its decision with it: the live session's settled round
   is retired too, so a retry after its ledger expired or was evicted is
   handled with no live tool round, never judged against the live copy. A

@@ -781,9 +781,11 @@ class Registry:
                 # nudge that settles empty again keeps the round first
                 # accepted, not its hinted copy: Hermes's next retry drops the
                 # hint and is still that turn's round. The nudge is activity
-                # on that turn, so the ledger ages from it, like the session.
+                # on that turn, so the ledger ages from it, like the session,
+                # and takes the origins it carried (a nudge over compressed
+                # history adds that history's opening).
                 if nudge and (ledger := self._ledgers.get(key)) is not None:
-                    self._ledgers[key] = (*ledger[:3], monotonic())
+                    self._ledgers[key] = (*ledger[:2], state.origins, monotonic())
                 else:
                     self._ledgers[key] = (state.config.fingerprint, [dict(m) for m in accepted], state.origins,
                                           monotonic())
