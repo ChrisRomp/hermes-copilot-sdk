@@ -20,16 +20,8 @@ def raw_catalog(vision):
 
 
 async def start_pending_fetch(token):
-    started = asyncio.Event()
-    response = asyncio.get_running_loop().create_future()
-
-    async def list_models(key):
-        started.set()
-        return await response
-
-    task = asyncio.create_task(get_models(SimpleNamespace(list_models=list_models), token))
-    await asyncio.wait_for(started.wait(), timeout=2)
-    return task, response
+    task, adapter = await spawn_fetch(token)
+    return task, adapter.response
 
 
 @pytest.mark.asyncio
