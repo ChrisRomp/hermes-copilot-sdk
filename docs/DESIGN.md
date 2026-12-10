@@ -199,15 +199,19 @@ results and isn't an exact live hand-back:
   request is handled statelessly (unless the pause is kept because its
   session's deletion isn't confirmed: then the request gets
   `copilot_session_held`, see [cleanup](#resume-after-a-runtime-loss)).
-- **A settled Fusion empty stop.** Hermes's nudged retry of the accepted round
-  rebuilds under the same sign-in, on any model or tier
+- **A settled Fusion empty stop.** Hermes's nudged retry of a round accepted
+  before a staged or routing no-answer ending rebuilds under the same sign-in,
+  on any model or tier
   ([details](#fusion-turns-without-a-final-text-answer)). The decision uses
   the round's ledger (`Registry._ledgers`: the sign-in fingerprint, the
   accepted round and the turn's origins), which outlives the session state: a
   collected idle state or a refusal doesn't discard it, so a repeated nudge is
   judged, and refused, the same way. It ends with the session's next request
   that isn't that nudge, or when the plugin closes.
-- **No live tool round.** Rebuild from the request's history.
+- **No live tool round.** Rebuild from the request's history. This includes
+  a retry after any other [empty ending after a tool
+  round](#an-empty-ending-after-a-tool-round) (a fixed model, Fusion Single),
+  which keeps no ledger.
 
 A genuine new user turn supersedes a pause: the paused session is aborted and
 the prompt runs as a new turn. An identical retry of the request that opened a
@@ -477,6 +481,56 @@ exposed, so no new tool round can start. A session-less request that offers
 tools fails with `copilot_tool_state_lost` (400), and one that does not end with
 a user message fails with `unsupported_request` (400).
 
+### An empty ending after a tool round
+
+**Current.** A model may end a tool round with no text: a reaction, a memory
+write or a message sent by a tool can be the whole reply. When a turn settles
+idle after a completed tool hand-back (or in a continuation over imported tool
+results) with no text and no new tool request, on a fixed model, Fusion Single
+or any Fusion route other than the staged or routing no-answer ending below,
+the plugin returns an empty stop: `content=""`, no tool calls, finish
+reason `stop`, logged at INFO. It isn't an error, and Hermes's own
+empty-response handling decides what follows (v0.23.2 nudges once by appending
+a reminder to the last tool result, then applies its empty-response retries
+and fallback).
+
+The plugin keeps no record of such a round: no ledger, no settled state for a
+retry to be judged against. Hermes's nudged retry, a later retry, or a later
+batch is a request with [no live tool round](#lost-live-state), handled like
+any stateless provider's under its own credential: the request's tool batch
+is imported as completed history and the turn continues in a fresh session
+with an empty send. Nothing is handed back again and no tool runs again.
+
+Fusion's staged and routing no-answer endings return the same empty stop and
+keep their own ledger for Hermes's nudged retry
+([Fusion turns without a final text answer](#fusion-turns-without-a-final-text-answer)).
+
+These stay errors:
+
+- a live batch the SDK never resolved before going idle:
+  `copilot_tool_state_lost` (400, terminal);
+- a tool call the round declared but the SDK never resolved: no
+  `external_tool.requested` for it, no hand-back earlier in the turn, and no
+  runtime completion or denial (`Turn.unresolved`). An empty stop would drop
+  the call silently, so it is `copilot_tool_state_lost` (400, terminal). This
+  covers Fusion's staged and routing no-answer endings too. A declaration
+  repeats a handed-back call only with the same ID, name and arguments.
+  Calls the runtime completed or denied itself stay settled for the rest of
+  the turn: a later round that repeats one of them (same ID, name and
+  arguments), as a replay of a mixed batch does, is not an unresolved call;
+- a tool-call ID declared as more than one call in the turn: two distinct
+  `(name, canonical arguments)` pairs for one ID, in one message or across
+  messages and rounds, before or after a hand-back, runtime completion or
+  denial. The plugin doesn't track which identity each piece of state
+  belongs to; the turn fails closed with `copilot_tool_state_lost` (400,
+  terminal) instead of returning an empty stop that could drop one of them,
+  and a conflicted ID never becomes settled. Exact replays (same ID, name
+  and canonical arguments) stay accepted;
+- a root `session.error`, mapped like any runtime error
+  ([failure handling](#failure-handling));
+- an empty first round with no tool round (a prompt turn that settles with no
+  text and no tools): `empty_response` (503), left to Hermes's recovery.
+
 ### Replay guard
 
 Staged Fusion commits replay tool-call-bearing messages (same message and tool-call IDs, root scope, shared commit ID) **without** new external requests. Only live external requests dispatch tools; committed replay never does. A partial, extra, orphaned or rebound tool result stops the turn instead of replaying it. Cancellation aborts and discards the session (see the [cancellation contract](#cancellation-contract)); while paused, the provider watches Hermes's per-thread interrupt, and next-request reconciliation rejects abandoned work. This is not exactly-once across a process crash: if a tool may have run, the turn is not auto-replayed.
@@ -578,9 +632,9 @@ The commit replays the whole winning phase in event order, one `assistant.messag
 
 The Cancelled and Failed rows apply to every Fusion route, not only staged ones: a phase-free Single reports `failed` or `cancelled` in its own `fusion_completed`, so streamed partial text, or output still deferred while a route is open, never turns either into a successful or empty stop. Live tool requests are still handed back when no terminal outcome arrived. Two signals stay staged-only: a `fusion_completed` with no `outcome` at all, and a failed phase with no later commit.
 
-A routing-mode turn that ends with buffered, unattributed output and no tools also returns the empty message; the buffered bytes are discarded. A replacement session continuing over imported tool results sends no new user prompt and need not receive a new routing event. It can return its root answer without one; an explicit Fusion route still controls how output is attributed.
+A routing-mode turn that ends with buffered, unattributed output and no tools also returns the empty message; the buffered bytes are discarded. So does a routing-mode turn past a tool round (after a hand-back, or a continuation over imported tool results) that goes straight to idle with no message at all, and it keeps its ledger like any routing no-answer ending; with no tool round yet, that bare idle stays `empty_response` (503). A replacement session continuing over imported tool results sends no new user prompt and need not receive a new routing event. It can return its root answer without one; an explicit Fusion route still controls how output is attributed.
 
-If Hermes nudges after an empty stop by appending a reminder to the last tool result, the SDK turn has already settled. For the same sign-in, on any model or Fusion tier, the plugin imports the matching completed tool batch as history and continues in a fresh session. It does not hand the results back again or execute the recorded calls. Because that opens a replacement SDK session, a native credential needs a recorded grant, as for any carried pause (`registry._same_grant`). Without one, the retry fails closed with "the Copilot sign-in has no recorded grant" (sign in again), and nothing is created or sent. An unchanged explicit token continues. The round's ledger stays until that grant decision is made: collecting the idle state doesn't drop it, and a refusal keeps it, so a repeat is refused again rather than rebuilt statelessly ([lost live state](#lost-live-state)).
+If Hermes nudges after one of these empty stops (staged or routing, not [Single's or a fixed model's empty ending after a tool round](#an-empty-ending-after-a-tool-round), which keeps no ledger) by appending a reminder to the last tool result, the SDK turn has already settled. For the same sign-in, on any model or Fusion tier, the plugin imports the matching completed tool batch as history and continues in a fresh session. It does not hand the results back again or execute the recorded calls. Because that opens a replacement SDK session, a native credential needs a recorded grant, as for any carried pause (`registry._same_grant`). Without one, the retry fails closed with "the Copilot sign-in has no recorded grant" (sign in again), and nothing is created or sent. An unchanged explicit token continues. The round's ledger stays until that grant decision is made: collecting the idle state doesn't drop it, and a refusal keeps it, so a repeat is refused again rather than rebuilt statelessly ([lost live state](#lost-live-state)).
 
 Withheld provisional or review output is discarded and is never by itself a reason for 422; neither is a missing `fusion_completed`. The 422 is terminal (`format_error`). Neither the plugin nor its error hints may auto-resend, or rebuild and resend, after it, because tools may already have run during the turn. `tests/test_fusion_no_answer.py` covers each row with synthetic event sequences, including a cancel with no `fusion_completed` and a completed commit with no root answer.
 

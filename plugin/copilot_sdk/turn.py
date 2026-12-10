@@ -32,14 +32,30 @@ class Pending:
                 "function": {"name": self.name, "arguments": self.arguments}}
 
 
+def shape(row):
+    """A tool-request row's ``(name, canonical arguments)``."""
+    try:
+        args = arguments(row.get("arguments"))
+    except CopilotError:
+        # Never a handed-back request's (those were validated); only the
+        # same raw declaration matches it again.
+        args = ("unparsed", repr(row.get("arguments")))
+    return row.get("name"), args
+
+
 class AssistantMessage(ChatCompletionMessage):
     reasoning_content: str | None = None
 
 
 class Turn:
     def __init__(self, names=(), generation=0, *, seen_requests=None, billed=None, awaiting_route=False,
-                 auto_resolved=False, display_names=None):
+                 auto_resolved=False, display_names=None, after_tools=False):
         self.names = frozenset(names)
+        # A continuation over imported tool results (Hermes's nudged retry, a
+        # rebuild after a pause): its turn is already past a tool round.
+        self.after_tools = after_tools
+        # The last round ended with Fusion's documented no-answer stop.
+        self.no_answer = False
         self.generation = generation
         self.error = None
         self.output = Output(awaiting_route, auto_resolved=auto_resolved)
@@ -48,11 +64,24 @@ class Turn:
         self.notices = (FusionNotices(display_names or {}, lambda row: self.emit_status(row))
                         if (awaiting_route or auto_resolved) else None)
         self.ledger = {}
+        # Calls the runtime denied or ran itself in an earlier round of this
+        # turn, as (ID, name, arguments): a replay of one is not a new call.
+        self.settled = set()
+        # Every (name, arguments) each tool-call ID was declared with this
+        # turn. An ID declared as two different calls is contradictory, and
+        # the turn fails closed rather than end in an empty stop (finish).
+        self.declared = {}
+        self.conflicted = set()
+        self.declarations = {}
+        self.failed = set()
+        self.native = set()
         self.seen_requests = seen_requests if seen_requests is not None else set()
         self.billed = billed if billed is not None else set()
         self.begin_round()
 
     def begin_round(self):
+        self.settled.update(self.identity(cid) for cid in self.failed | self.native
+                            if cid in self.declarations and cid not in self.conflicted)
         self.meter = Meter()
         self.declarations = {}
         self.live = {}
@@ -83,7 +112,10 @@ class Turn:
             fusion = data.get("fusion") or {}
             if not fusion.get("commitId") and fusion.get("conversationScope") != "review":
                 for request in data.get("toolRequests") or ():
-                    self.declarations.setdefault(identifier(request.get("toolCallId")), data)
+                    cid = identifier(request.get("toolCallId"))
+                    self.declarations.setdefault(cid, data)
+                    if self.declared.setdefault(cid, shape(request)) != shape(request):
+                        self.conflicted.add(cid)
         elif kind == "tool.execution_complete" and call_id not in self.live:
             # No external request: a failed Hermes call, or a call the runtime ran
             # itself. Either way it is settled and never becomes a Hermes tool call.
@@ -129,6 +161,22 @@ class Turn:
                 batch.append(request)
         return batch
 
+    def identity(self, cid):
+        """A call declared this round, as ``(ID, name, arguments)``."""
+        row = next((r for r in self.declarations[cid].get("toolRequests") or ()
+                    if identifier(r.get("toolCallId")) == cid), {})
+        return cid, *shape(row)
+
+    def unresolved(self):
+        """Tool calls declared this round that are neither live, handed back
+        to Hermes this turn, nor completed or denied by the runtime. A
+        declaration replays an earlier call only if its ID, name and
+        arguments all match: a reused ID with another declaration is a new call."""
+        handed_back = {(request.call_id, request.name, request.arguments) for request in self.ledger.values()}
+        return [cid for cid in self.declarations
+                if cid not in self.live and cid not in self.failed and cid not in self.native
+                and (identity := self.identity(cid)) not in handed_back and identity not in self.settled]
+
     def finish(self, model, *, idle):
         if self.error is not None:
             raise map_error(event=self.error)
@@ -137,12 +185,30 @@ class Turn:
             raise handback_failed("SDK did not resolve its live tool batch")
         tool_text = (Output.answer_text(self.declarations[batch[0].call_id]) or None) if batch else None
         content, reasoning = self.output.answer(tool_text, has_tools=bool(batch), emit=self.emit)
-        if not batch and content == '' and self.output.mode in {'staged', 'routing'}:
-            pass  # documented Fusion no-answer ending: an empty stop message
-        elif not batch and not content:
-            if self.ledger:
-                raise handback_failed("SDK went idle after tools without a final answer")
-            raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+        # The documented Fusion no-answer ending: an empty stop message, the
+        # only one whose round the registry keeps for a retry (_settled_round).
+        # A routing turn past a tool round ends this way even when it goes
+        # straight to idle with no message at all (no content to discard).
+        self.no_answer = not batch and self.output.mode in {'staged', 'routing'} and (
+            content == '' or content is None and bool(self.ledger or self.after_tools))
+        if self.no_answer and content is None:
+            content, reasoning = self.output.no_answer('routing went idle after tools with no output')
+        if not batch and not content:
+            if not (self.no_answer or self.ledger or self.after_tools):
+                raise CopilotError("Copilot SDK went idle without a final assistant response", 503, "empty_response")
+            if self.conflicted:
+                # One ID declared as different calls: whichever the bookkeeping
+                # kept, an empty stop could drop the other.
+                raise handback_failed("SDK declared one tool call ID as different calls")
+            if self.unresolved():
+                # A call declared this round that was never handed back nor
+                # settled by the runtime: an empty stop would silently drop it.
+                raise handback_failed("SDK did not resolve its declared tool calls")
+            if not self.no_answer:
+                # A model may end a tool round with no text (a reaction can be
+                # the reply): an empty stop, for Hermes's own empty-response handling.
+                log.info("Copilot SDK: the turn settled with no text after a tool round; returning an empty stop")
+            content = ''
         message = AssistantMessage(role="assistant", content=content, reasoning_content=reasoning,
                                         tool_calls=[r.function_call() for r in batch] if batch else None)
         usage = self.meter.finish(root_tokens=self.output.root_tokens, pattern=self.output.pattern,

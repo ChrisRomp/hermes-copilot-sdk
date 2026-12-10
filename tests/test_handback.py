@@ -168,8 +168,10 @@ async def test_fixed_replay(case):
     content = '{"error":"denied"}' if case == "single" else "  raw result\n"
     assistant, *replies = results(response, content=content)
     if case == "permission":
-        with pytest.raises(CopilotError, match="without a final answer"):
-            await run(reg, [USER, assistant, *replies], tools=names)
+        # The model settled with no text after the round: an empty stop.
+        done = await run(reg, [USER, assistant, *replies], tools=names)
+        assert done.choices[0].finish_reason == "stop" and done.choices[0].message.content == ""
+        assert not done.choices[0].message.tool_calls
     else:
         done = await run(reg, [USER, assistant, *reversed(replies)], tools=names)
         assert done.choices[0].message.content == "final"
