@@ -47,7 +47,9 @@ Importing the plugin never imports the SDK or starts a runtime; discovery, `herm
 
 ## Catalog and model IDs
 
-`models.list` is fetched per credential (cached 60 s) and shared by pickers, setup and inference. Policy is kept as reported: explicit `enabled`, explicit blocked, and *missing* policy are distinct; blocked rows are disabled in CLI setup and omitted from pickers. Tier IDs, the default tier and names are discovered, never hardcoded.
+`models.list` is fetched per credential (cached 60 s) and shared by pickers, setup and inference. When fetches overlap for one credential, only the most recently started fetch may update the shared catalog and vision flags. Invalidating the cache also prevents any in-flight fetch from repopulating it.
+
+Policy is kept as reported: explicit `enabled`, explicit blocked, and *missing* policy are distinct; blocked rows are disabled in CLI setup and omitted from pickers. Tier IDs, the default tier and names are discovered, never hardcoded.
 
 - `fusion` → `model="fusion"` with the account's advertised default `fusionTier`.
 - `fusion-<tier>` → explicit tier; `fusion/<tier>` is an input alias only.

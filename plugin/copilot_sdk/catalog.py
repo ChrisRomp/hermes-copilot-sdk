@@ -238,7 +238,8 @@ _TTL = 60.0
 _CACHE_LIMIT = 16
 _cache: dict[bytes, tuple[float, Catalog]] = {}
 _lock = Lock()
-_generation = 0
+# Only the latest in-flight fetch for a token can publish to either cache.
+_refreshes: dict[bytes, object] = {}
 # Per-model vision flags from every catalog this process has loaded. Unlike
 # the access cache they don't expire: they're model properties, used only to
 # advertise capability to Hermes; each request still checks the live catalog.
@@ -250,11 +251,10 @@ def _token_key(token: str) -> bytes:
 
 
 def invalidate_catalog_cache() -> None:
-    global _generation
     with _lock:
         _cache.clear()
         _vision.clear()
-        _generation += 1
+        _refreshes.clear()
 
 
 def known_vision(model: str) -> bool | None:
@@ -272,25 +272,36 @@ def cached_models(token: str) -> Catalog | None:
         return item[1] if item and item[0] > monotonic() else None
 
 
+def _finish_refresh(key: bytes, ticket: object, catalog: Catalog | None) -> None:
+    with _lock:
+        if _refreshes.get(key) is not ticket:
+            return  # Superseded for this token, or globally invalidated.
+        del _refreshes[key]
+        if catalog is None:
+            return  # Failed or cancelled: retire the ticket without publishing.
+        _cache.pop(key, None)
+        _cache[key] = (monotonic() + _TTL, catalog)
+        while len(_cache) > _CACHE_LIMIT:
+            del _cache[next(iter(_cache))]
+        for model, entry in catalog.entries.items():
+            if entry.fusion_tier is None and not is_fusion_model(model) and entry.supports_vision is not None:
+                _vision[model] = entry.supports_vision
+
+
 async def get_models(adapter: Any, token: str, *, force_refresh: bool = False) -> Catalog:
     """Call inside the SDK manager operation; never serve stale data on a failed refresh."""
     if not token:
         raise ValueError("Copilot SDK catalog requires a GitHub token")
     key = _token_key(token)
     with _lock:
-        generation = _generation
         if force_refresh:
             _cache.pop(key, None)
         elif (item := _cache.get(key)) and item[0] > monotonic():
             return item[1]
-    catalog = normalize_catalog(await adapter.list_models(token))
-    with _lock:
-        if generation == _generation:
-            _cache.pop(key, None)
-            _cache[key] = (monotonic() + _TTL, catalog)
-            while len(_cache) > _CACHE_LIMIT:
-                del _cache[next(iter(_cache))]
-            for model, entry in catalog.entries.items():
-                if entry.fusion_tier is None and not is_fusion_model(model) and entry.supports_vision is not None:
-                    _vision[model] = entry.supports_vision
-    return catalog
+        _refreshes[key] = ticket = object()
+    catalog = None
+    try:
+        catalog = normalize_catalog(await adapter.list_models(token))
+        return catalog
+    finally:
+        _finish_refresh(key, ticket, catalog)
