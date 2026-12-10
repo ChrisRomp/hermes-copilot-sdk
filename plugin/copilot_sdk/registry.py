@@ -38,6 +38,17 @@ _HELD_RECHECK = 30
 # the session limit: session pressure alone never drops a ledger.
 _LEDGER_LIMIT = 256
 
+# The most origins a Hermes turn keeps (_carry), the latest. Each past the
+# first needs another rewrite of the turn's opening (compression, a split
+# bundled call, a fallback model; a repeat adds none), and Hermes v0.23.2
+# caps neither a turn's rewrites nor its iterations. Past it a request the
+# kept ones don't place in the turn is refused, never read as a new turn.
+_ORIGIN_LIMIT = 8
+
+
+class _Origins(tuple):
+    """A Hermes turn's latest origins, older ones dropped past _ORIGIN_LIMIT."""
+
 
 def interrupted(ticket):
     from tools.interrupt import is_thread_interrupted
@@ -74,6 +85,8 @@ class Live:
     continuation rebuilt on rewritten history (compression, a split bundled
     call, a fallback model) carries them over, so a retry of the original
     request is still recognised while the turn waits (``_repeats_pause``).
+    The latest ``_ORIGIN_LIMIT`` are kept (``_carry``); a settled turn that
+    dropped older ones refuses a batch the kept ones don't place in it.
 
     ``abandoned``: the pause is being abandoned (superseded, refused,
     cancelled, invalidated, lost) and an abort or disconnect may already have
@@ -1011,14 +1024,21 @@ def _turn_origins(state, ledger):
 
 def _carry(origins, incoming):
     """*origins* plus the request history that opened *incoming*'s turn (up
-    to and including its last user message)."""
+    to and including its last user message), the latest _ORIGIN_LIMIT kept
+    (_dropped tells when older ones were dropped)."""
     users = [i for i, message in enumerate(incoming) if message["role"] == "user"]
-    if not users:
-        return tuple(origins)
-    opening = [dict(message) for message in incoming[:users[-1] + 1]]
-    if any(same_history(origin, opening) for origin in origins):
-        return tuple(origins)
-    return (*origins, opening)
+    opening = [dict(message) for message in incoming[:users[-1] + 1]] if users else None
+    if opening is None or any(same_history(origin, opening) for origin in origins):
+        return origins if isinstance(origins, tuple) else tuple(origins)
+    carried = (*origins, opening)
+    if _dropped(origins) or len(carried) > _ORIGIN_LIMIT:
+        return _Origins(carried[-_ORIGIN_LIMIT:])
+    return carried
+
+
+def _dropped(origins):
+    """Has the turn dropped origins older than the ones *origins* keeps?"""
+    return isinstance(origins, _Origins)
 
 
 def _collectable(state):
@@ -1269,7 +1289,9 @@ def recovery(state, config, incoming, settled=None):
       (_resembles_round), needs the ledger's sign-in however the turn reads.
       Every row these checks read through its stand-ins draws on one budget
       for the decision (_Walk); one that stops at it (_Undecided) refuses
-      the request under the ledger, never reading it as a new turn.
+      the request under the ledger, never reading it as a new turn. So does
+      a request the kept origins don't place in the turn when the turn
+      dropped older ones (_ORIGIN_LIMIT).
     - No live tool round (never created, collected while idle, or discarded by
       a failure or cancellation): handled like any stateless provider. The
       request's history is the whole state; open_session validates its tool
@@ -1304,6 +1326,13 @@ def recovery(state, config, incoming, settled=None):
                     reason := _grant_refusal(fingerprint, config.fingerprint)):
                 return None, reason
             if not _same_turn(origins, incoming, accepted, ends_with_round=matched, walk=walk):
+                if _dropped(origins):
+                    # An origin the turn dropped (_ORIGIN_LIMIT) may place
+                    # it in the turn: refused under the ledger (its sign-in
+                    # first), never read as a new turn.
+                    log.warning("Copilot SDK: refusing tool results after an empty Fusion stop: the turn's "
+                                "older origins were dropped (%d kept)", len(origins))
+                    return None, _grant_refusal(fingerprint, config.fingerprint) or _lost(state, config, incoming)
                 # Another turn's batch (a new user turn, or a Hermes fork
                 # sharing the session ID): the ledger is stale, not this turn's
                 # lost state or retry, even when it ends with a copy of the

@@ -217,7 +217,12 @@ results and isn't an exact live hand-back:
   it as collection would, before anything reads it. A ledger ages from the turn's last request:
   a nudge that ends empty again refreshes it, as it does the session, and
   hands it the origins that nudge carried (a nudge over compressed history
-  adds that history's opening), keeping the round first accepted. A
+  adds that history's opening), keeping the round first accepted. A turn
+  keeps its latest 8 origins, one per rewrite of its opening (a repeat adds
+  none): Hermes v0.23.2 caps the empty-response retries of one streak but
+  neither a turn's rewrites nor its iterations. A turn that dropped older
+  origins refuses, never reads as a new turn, a batch its kept origins don't
+  place in it. A
   dropped ledger takes its decision with it: the live session's settled round
   is retired too, so a retry after its ledger expired or was evicted is
   handled with no live tool round, never judged against the live copy. A

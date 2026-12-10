@@ -812,3 +812,47 @@ def test_a_retry_after_a_large_opening_is_still_rebuilt():
     declaration, result = accepted = _round("d1")
     nudged = [compressed, declaration, dict(result, content="shot" + NUDGE)]
     assert recovery(None, FUSION, nudged, _settled(accepted, [known])) == (registry_module._EMPTY_STOP_RETRY, None)
+
+
+# --- a turn's retained origins are bounded ------------------------------------
+
+def _rewrite(n):
+    # One rewrite of a turn's opening (its history through the user row).
+    return [{"role": "assistant", "content": f"Summary {n}"}, {"role": "user", "content": f"Use the fixture {n}"}]
+
+
+def _origins(count, tail):
+    origins = ()
+    for n in range(count):
+        origins = registry_module._carry(origins, [*_rewrite(n), *tail])
+    return origins
+
+
+def test_a_turn_keeps_its_latest_origins():
+    # Each rewrite of the opening (compression, again and again over a long
+    # turn) adds an origin; Hermes caps neither, so the turn keeps the latest.
+    limit = registry_module._ORIGIN_LIMIT
+    origins = _origins(limit + 2, ELSEWHERE)
+    assert list(origins) == [_rewrite(n) for n in range(2, limit + 2)]
+    # A kept opening sent again adds nothing; the turn still has dropped ones.
+    assert registry_module._carry(origins, [*_rewrite(3), *ELSEWHERE]) == origins
+    assert registry_module._dropped(registry_module._carry(origins, [*_rewrite(3), *ELSEWHERE]))
+    assert not registry_module._dropped(_origins(limit, ELSEWHERE))
+
+
+def test_a_batch_only_a_dropped_origin_could_place_fails_closed():
+    # The kept origins don't place the batch in the turn, but the dropped one
+    # does: refused under the ledger (its sign-in first), never a new turn.
+    accepted = _round("d1")
+    origins = _origins(registry_module._ORIGIN_LIMIT + 1, accepted)
+    batch = [*_rewrite(0), *ELSEWHERE]
+    assert recovery(None, FUSION, batch, (FUSION.fingerprint, accepted, origins)) == LOST
+    signed_out = replace(FUSION, fingerprint=EXPLICIT.fingerprint)
+    assert recovery(None, signed_out, batch, (FUSION.fingerprint, accepted, origins)) == (
+        None, "the Copilot sign-in changed during a tool pause")
+    # Nothing dropped: the same kept origins read it as a new turn.
+    assert recovery(None, FUSION, batch, _settled(accepted, *origins)) == (registry_module._NEW_TURN, None)
+    # A kept origin still decides the retry.
+    retry = [*_rewrite(registry_module._ORIGIN_LIMIT), *accepted]
+    assert recovery(None, FUSION, retry, (FUSION.fingerprint, accepted, origins)) == (
+        registry_module._EMPTY_STOP_RETRY, None)
