@@ -148,6 +148,35 @@ async def test_pruning_a_ledger_retires_the_live_settled_round(eviction):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("eviction", ["ttl", "count"])
+async def test_collection_keeps_a_ledger_its_request_owns(eviction):
+    # A background collection while a request owns the key (admitted, its
+    # decision possibly in progress) keeps the ledger and the live settled
+    # round, however stale or crowded. Once the request lets go, the same
+    # ledger is pruned like any other and takes its decision with it.
+    reg, wire, _, assistant, replies = await _routing_stop([event("session.idle")], ANSWER)
+    ledger = reg._ledgers["sid"]
+    stamps = iter(range(1, 10 ** 6))
+
+    def crowd():  # one more ledger than the cap, all newer than "sid"'s
+        while eviction == "count" and len(reg._ledgers) <= registry_module._LEDGER_LIMIT:
+            n = next(stamps)
+            reg._ledgers[f"newer{n}"] = (*ledger[:3], ledger[3] + n)
+
+    if eviction == "ttl":
+        reg._ledgers["sid"] = (*ledger[:3], ledger[3] - reg.ttl - 1)
+    crowd()
+    reg._owners["sid"] = object()
+    await reg.collect()
+    assert "sid" in reg._ledgers and _settled_round(reg.sessions["sid"]) is not None
+    del reg._owners["sid"]
+    crowd()
+    await reg.collect()
+    assert "sid" not in reg._ledgers and _settled_round(reg.sessions["sid"]) is None
+    assert len(reg._ledgers) <= registry_module._LEDGER_LIMIT
+
+
+@pytest.mark.asyncio
 async def test_a_nudge_that_ends_empty_again_refreshes_its_ledger(monkeypatch):
     # The nudge is activity on the ledger's turn: the ledger ages from it, like
     # the session, so it isn't collected while the session it decides lives.
