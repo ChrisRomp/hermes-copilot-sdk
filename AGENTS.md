@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository. Human contributors
 
 ## What this is
 
-A Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK. Target: Hermes **v0.23.2**, `microsoft-copilot-sdk==2.0.9`, Python 3.14 (the only version Hermes v0.23.2 supports). Read [docs/DESIGN.md](docs/DESIGN.md) before changing auth, turn handling, tool hand-back, Fusion output, context and turn lifecycle, or accounting. Known gaps are in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
+A Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK. Target: Hermes **v0.23.2** and **v1.0.x** (CI pins v1.0.3), `microsoft-copilot-sdk==2.0.9`, Python 3.14 (the only version Hermes v0.23.2 supports). Where the two cores differ, prefer the v1.0.x module and fall back to v0.23.2 in a guarded import; keep the suite green on both. Read [docs/DESIGN.md](docs/DESIGN.md) before changing auth, turn handling, tool hand-back, Fusion output, context and turn lifecycle, or accounting. Known gaps are in [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
 
 ## Layout
 
@@ -20,7 +20,7 @@ A Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot
 - Work on `main`. Don't switch branches to look for notes or history.
 - Run tests with:
   ```sh
-  export HERMES_CHECKOUT=<hermes-checkout>   # a v0.23.2 source checkout
+  export HERMES_CHECKOUT=<hermes-checkout>   # a v0.23.2 or v1.0.x source checkout; rerun setup after switching
   scripts/dev-harness.sh setup               # once: venv in .devhome/ (needs uv)
   scripts/dev-harness.sh test -q             # offline suite
   ```

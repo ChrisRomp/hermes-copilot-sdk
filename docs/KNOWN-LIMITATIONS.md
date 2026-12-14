@@ -1,12 +1,14 @@
-# Known limitations (Hermes v0.23.2)
+# Known limitations (Hermes v0.23.2 and v1.0.x)
 
 These are mostly Hermes core seams that a provider plugin cannot change. Workarounds are listed where they exist.
+
+Entries that name v0.23.2 describe core behavior verified on v0.23.2. The offline suite also runs against v1.0.3, but those core seams have not been re-audited there; treat them as likely, not confirmed, on v1.0.x.
 
 ## Model pickers
 
 - **Cold or stale catalog.** Normal picker opens in Ink and Desktop read Hermes's on-disk catalog cache (`provider_models_cache.json`) and refresh it in the background. On a miss the provider shows zero models, or "needs setup", even when signed in, and the open picker is not updated when discovery finishes. The cache key also hashes unrelated process-environment tokens, so a gateway and a CLI with different environments can each see the other's row as stale.
   **Workaround:** reopen the picker, or use `/model --refresh` (Ink) / **Refresh Models** (Desktop). Refresh rebuilds every provider's catalog, not only this one.
-- **Wrong Hermes runtime.** If the picker never shows the provider, check that the Hermes process (`type -a hermes`, or the launcher's interpreter) is v0.23.2+. Older cores don't load this plugin.
+- **Wrong Hermes runtime.** If the picker never shows the provider, check that the Hermes process (`type -a hermes`, or the launcher's interpreter) is v0.23.2 or v1.0.x. Older cores don't load this plugin.
 - **Hidden IDs can be typed.** Pickers omit legacy `auto`, `fusion-standard` when `fusion` defaults to `standard`, and `fusion/<tier>` aliases, but `/model` may still soft-accept them with a validation note. Entitlement is checked against your account's catalog at inference time.
 - **Saved slash-form selections.** A saved `fusion/high` may appear as an extra row. Reselect the canonical `fusion-high`; select it in `hermes model` to change the saved default.
 
