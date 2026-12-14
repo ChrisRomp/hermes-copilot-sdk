@@ -6,7 +6,7 @@
 hermes plugins install 'https://github.com/ChrisRomp/hermes-copilot-sdk#plugin' --enable --yes-deps
 ```
 
-- Requires Hermes v0.23.2+ on macOS or Linux and a GitHub account with a Copilot subscription. Native Windows is not supported; use Linux under WSL instead.
+- Requires Hermes v0.23.2 or v1.0.x on macOS or Linux and a GitHub account with a Copilot subscription. Native Windows is not supported; use Linux under WSL instead.
 - `#plugin` selects the plugin directory; docs, tests and scripts are not installed.
 - `--yes-deps` approves the declared `microsoft-copilot-sdk==2.0.9` dependency. It does not approve security-scan findings. Enabling the plugin can also make Hermes resolve or download packages for its managed Python environment; a local plugin source alone does not make installation offline.
 - To pin a reviewed commit, add `--ref <full-40-char-sha>` (v0.23.2 accepts only a full commit SHA, not a tag or branch).

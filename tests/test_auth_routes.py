@@ -247,7 +247,10 @@ def dashboard(home, github, monkeypatch, caplog):
         workers.append(worker)
         return worker
 
-    monkeypatch.setattr(oauth, "threading", SimpleNamespace(Thread=track_thread))
+    # The module that owns _start_poller: web_routers.oauth on v0.23.2,
+    # web_server_oauth on v1.0.x.
+    poller_module = sys.modules[oauth._start_poller.__module__]
+    monkeypatch.setattr(poller_module, "threading", SimpleNamespace(Thread=track_thread))
     app = FastAPI()
     app.include_router(oauth.router)
 

@@ -1,13 +1,13 @@
 # Contributing
 
-Thanks for helping. This is a Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK, targeting Hermes **v0.23.2** and `microsoft-copilot-sdk==2.0.9`.
+Thanks for helping. This is a Hermes Agent model-provider plugin (`copilot-sdk`) built on the GitHub Copilot Python SDK, targeting Hermes **v0.23.2** and **v1.0.x** (CI runs both, pinning v1.0.3) and `microsoft-copilot-sdk==2.0.9`.
 
 **Development rules, layout, the test workflow and the secrets policy live in [AGENTS.md](AGENTS.md).** They apply to humans and AI agents alike. Read [docs/DESIGN.md](docs/DESIGN.md) before changing auth, turn handling, Fusion output or accounting.
 
 ## Quick start
 
 ```sh
-git clone --depth 1 --branch v0.23.2 https://github.com/NousResearch/hermes-agent ../hermes-agent
+git clone --depth 1 --branch v0.23.2 https://github.com/NousResearch/hermes-agent ../hermes-agent   # or --branch v1.0.3
 export HERMES_CHECKOUT=$PWD/../hermes-agent
 
 scripts/dev-harness.sh setup     # venv in .devhome/ (needs uv)

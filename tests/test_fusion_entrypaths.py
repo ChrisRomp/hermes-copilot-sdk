@@ -158,35 +158,107 @@ def test_startup_model(sdk, tmp_path, flags, default):
     assert_turn(sdk, model, **{key: route[key] for key in ("provider", "api_key", "base_url", "api_mode")})
 
 
+class _LegacyStore:
+    """v0.23.2's SessionDB, with the receipt and transcript verbs the test needs."""
+
+    def __init__(self, home):
+        from hermes_state import SessionDB
+
+        self.db = SessionDB(home / "state.db")
+        self.agent_db = self.db  # The agent persists the resumed turn itself.
+
+    def seed(self, sid, model, receipt, messages):
+        from hermes_state_local import POLICY_PREFIX
+
+        self.db.create_session(sid, "cli", model=model)
+        self.db._write_sql("INSERT INTO state_meta (key, value) VALUES (?, ?)",
+                           (POLICY_PREFIX + sid, json.dumps(receipt)))
+        for role, content in messages:
+            self.db.append_message(sid, role, content)
+        self.db.end_session(sid, "cli_exit")
+
+    def receipt(self, sid):
+        from hermes_state_local import local_receipt
+
+        return local_receipt(self.db, sid)
+
+    def reopen(self, sid):
+        self.db.reopen_session(sid)
+
+    def conversation(self, sid, **kwargs):
+        return self.db.get_messages_as_conversation(sid, **kwargs)
+
+    def close(self):
+        self.db.close()
+
+
+class _Store(_LegacyStore):
+    """v1.0.x's storage interface (its SessionDB no longer carries a writer)."""
+
+    def __init__(self, home):
+        from persistence_assembly import open_persistence, profile_scope
+
+        self.db = open_persistence(profile_scope(home=home))
+        # The gateway is v1.0.x's single writer: an in-process agent gets a
+        # worker-bound store from it, so this test checks the replay only.
+        self.agent_db = None
+
+    def seed(self, sid, model, receipt, messages):
+        from persistence.conversation.messages import NewMessage
+        from persistence.conversation.sessions import NewSession
+        from persistence.sqlite.conversation._store.local import POLICY_PREFIX
+
+        self.db.sessions.create(NewSession(session_id=sid, source="cli", model=model))
+        self.db._bound_store().holder()._execute_write(lambda conn: conn.execute(
+            "INSERT INTO state_meta (key, value) VALUES (?, ?)", (POLICY_PREFIX + sid, json.dumps(receipt))))
+        for role, content in messages:
+            self.db.messages.append(sid, NewMessage.from_live({"role": role, "content": content}))
+        self.db.sessions.end(sid, "cli_exit")
+
+    def receipt(self, sid):
+        from persistence.sqlite.authority._local import local_receipt
+
+        return local_receipt(self.db._bound_store().holder(), sid)
+
+    def reopen(self, sid):
+        self.db.sessions.reopen(sid)
+
+    def conversation(self, sid, **kwargs):
+        from persistence.conversation.messages import ConversationRequest
+
+        return [m.as_openai_message() for m in self.db.messages.read_conversation(sid, ConversationRequest(**kwargs))]
+
+
+def open_store(home):
+    try:
+        import persistence_assembly  # noqa: F401  Hermes v1.0.x
+    except ImportError:
+        return _LegacyStore(home)
+    return _Store(home)
+
+
 def test_resume_old_session(sdk, tmp_path):
     from gateway.session_policy import build_policy, restore_policy
     from gateway.session_worker_construct import route_runtime
     from hermes_cli.config import load_config
-    from hermes_state import SessionDB
-    from hermes_state_local import POLICY_PREFIX, local_receipt
 
     write_config(tmp_path, "fixed")  # Must recover the frozen pick, not today's default.
     sid = "19990101_000000_abcdef"
-    path = tmp_path / "state.db"
     policy = build_policy({"cwd": str(tmp_path), "model": LEGACY, "toolsets": []},
                           load_config(), private_secrets={}, profile_terminal=False)
     previous = [("user", "Before the rename"), ("assistant", "Old fixture reply")]
-    with closing(SessionDB(path)) as db:
-        db.create_session(sid, "cli", model=LEGACY)
-        db._write_sql("INSERT INTO state_meta (key, value) VALUES (?, ?)",
-                      (POLICY_PREFIX + sid, json.dumps({"policy": asdict(policy)})))
-        for role, content in previous:
-            db.append_message(sid, role, content)
-        db.end_session(sid, "cli_exit")
+    with closing(open_store(tmp_path)) as store:
+        store.seed(sid, LEGACY, {"policy": asdict(policy)}, previous)
 
-    with closing(SessionDB(path)) as db:
-        restored = restore_policy(local_receipt(db, sid)["policy"])
+    with closing(open_store(tmp_path)) as store:
+        restored = restore_policy(store.receipt(sid)["policy"])
         config, model = restored.effective()
         assert model == LEGACY  # Immutable launch metadata need not be rewritten.
         route, _ = route_runtime(restored, config, model, None, fallback=False)
-        db.reopen_session(sid)
-        history = db.get_messages_as_conversation(sid, repair_alternation=True)
-        replay = assert_turn(sdk, model, db=db, session_id=sid, history=history,
+        store.reopen(sid)
+        history = store.conversation(sid, repair_alternation=True)
+        replay = assert_turn(sdk, model, db=store.agent_db, session_id=sid, history=history,
                              **{key: route[key] for key in ("provider", "api_key", "base_url", "api_mode")})
         assert [(row["role"], row["content"]) for row in replay if row["role"] != "system"] == previous
-        assert db.get_messages_as_conversation(sid)[-1]["content"] == REPLY
+        if store.agent_db is not None:
+            assert store.conversation(sid)[-1]["content"] == REPLY

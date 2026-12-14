@@ -15,7 +15,7 @@
 
 ## Requirements
 
-- Hermes Agent **v0.23.2** or later on macOS or Linux (including WSL; not native Windows)
+- Hermes Agent **v0.23.2** or **v1.0.x** (tested on v1.0.3) on macOS or Linux (including WSL; not native Windows)
 - `microsoft-copilot-sdk==2.0.9` (installed by `--yes-deps`); on first use the SDK downloads its pinned Copilot runtime from GitHub
 - A GitHub account with an active **Copilot subscription**
 

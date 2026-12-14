@@ -309,7 +309,11 @@ def test_desktop_inventory_and_model_switch(registered_home, monkeypatch, mode):
 
     monkeypatch.setattr(manager, "submit", submit)
     invalidate_catalog_cache()
+    counts = [row.request_count for row in auth.rows()]
     payload = build_model_options_payload(load_picker_context(), explicit_only=True, refresh=True)
+    # Discovery is not a request: a counted pool pick rewrites auth.json, which
+    # v1.0.x's catalog-cache fingerprint covers, emptying the cached row below.
+    assert [row.request_count for row in auth.rows()] == counts
     assert token not in json.dumps(payload)
     row = next(row for row in payload["providers"] if row["slug"] == auth.NAME)
     expected = {"fusion", "fusion-high", "fusion-max", fixed["id"]}

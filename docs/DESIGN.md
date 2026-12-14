@@ -1,6 +1,6 @@
 # Design
 
-How the `copilot-sdk` provider fits Hermes v0.23.2 and the Copilot Python SDK 2.0.9, and which SDK behaviors the code relies on. Read this before changing turn handling, auth or accounting.
+How the `copilot-sdk` provider fits Hermes v0.23.2 and v1.0.x and the Copilot Python SDK 2.0.9, and which SDK behaviors the code relies on. Read this before changing turn handling, auth or accounting.
 
 ## Layout
 
@@ -50,6 +50,8 @@ Importing the plugin never imports the SDK or starts a runtime; discovery, `herm
 `models.list` is fetched per credential (cached 60 s) and shared by pickers, setup and inference. A cache miss joins the credential's in-flight fetch and gets its result or error, so a burst of misses costs one RPC. A forced refresh, or the first miss after invalidation, starts a new fetch instead. Only the most recently started fetch may update the shared catalog and vision flags, so invalidation also stops an in-flight fetch from repopulating the cache. A failed fetch publishes nothing. Cancelling a caller that joined doesn't cancel the fetch. If the caller that started the fetch is cancelled, the RPC is cancelled too and the callers waiting on it retry. Production callers all run on the runtime manager's single loop. A miss on another loop fetches for itself without joining or replacing that loop's fetch; only if that loop has stopped does the miss start a new fetch.
 
 Policy is kept as reported: explicit `enabled`, explicit blocked, and *missing* policy are distinct; blocked rows are disabled in CLI setup and omitted from pickers. Tier IDs, the default tier and names are discovered, never hardcoded.
+
+Discovery resolves its account with `choose_pool_key(..., mode="choose")`: the pick inference would make, without counting it. A counted pool `select` writes `request_count` to `auth.json`, and Hermes v1.0.x hashes `auth.json` into the provider-models cache fingerprint, so a counted pick would make every refresh's cache row unreadable to the next non-blocking picker read (an empty Desktop picker).
 
 - `fusion` → `model="fusion"` with the account's advertised default `fusionTier`.
 - `fusion-<tier>` → explicit tier; `fusion/<tier>` is an input alias only.

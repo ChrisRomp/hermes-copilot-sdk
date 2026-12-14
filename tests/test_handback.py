@@ -8,7 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 from agent.transports.chat_completions import ChatCompletionsTransport
-from tools.interrupt import set_interrupt
+try:  # Hermes v1.0.x
+    from tools.context import set_interrupt
+except ImportError:  # Hermes v0.23.2
+    from tools.interrupt import set_interrupt
 
 from copilot_sdk.auth import SessionCredential
 from copilot_sdk.errors import CopilotError, classify

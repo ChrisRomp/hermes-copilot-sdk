@@ -487,8 +487,12 @@ def catalog_key():
         return fallback_secret()[0]
     if not usable_native_rows(entries):
         return ""
-    from hermes_cli.runtime_provider import resolve_runtime_provider
-    runtime = resolve_runtime_provider(requested=NAME)
-    if runtime.get("provider") != NAME:
+    # The pick inference would make, without counting it: a counted select
+    # persists request_count to auth.json, which Hermes v1.0.x folds into the
+    # catalog cache fingerprint, so discovery would invalidate its own cache.
+    from agent.credential_pool import load_pool
+    from hermes_cli.runtime_provider import choose_pool_key
+    picked = choose_pool_key(load_pool(NAME), NAME, mode="choose")
+    if picked is None:
         return ""
-    return CredentialBinding(runtime.get("api_key")).resolve().token
+    return CredentialBinding(picked.api_key).resolve().token

@@ -4,7 +4,10 @@ import json
 from uuid import uuid4
 
 import pytest
-from tools.file_tools import read_file_tool
+try:  # Hermes v1.0.x
+    from tools.builtin.files.tool import read_file_tool
+except ImportError:  # Hermes v0.23.2
+    from tools.file_tools import read_file_tool
 
 from test_handback import CONFIG, FIXTURES, USER, event, make_registry, results, run
 

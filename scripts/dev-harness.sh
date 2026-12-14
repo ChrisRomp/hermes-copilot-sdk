@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Dev harness against a Hermes v0.23.2 source checkout (set HERMES_CHECKOUT).
+# Dev harness against a Hermes v0.23.2 or v1.0.x source checkout (set HERMES_CHECKOUT).
 # No service or profile install; live modes are opt-in and may incur charges.
 set +x
 set -euo pipefail
@@ -30,8 +30,9 @@ usage() {
         '  live fusion-staged         LIVE: Fusion tool pause, compression-style history rewrite, staged' \
         '                             commit (up to 3 billable fusion-max attempts);' \
         '                             COPILOT_SDK_CAPTURE=FILE writes a redacted event projection' \
-        'Settings: HERMES_CHECKOUT (required): path to a NousResearch/hermes-agent checkout at v0.23.2,' \
+        'Settings: HERMES_CHECKOUT (required): path to a NousResearch/hermes-agent checkout at v0.23.2 or v1.0.x,' \
         '          e.g. git clone --depth 1 --branch v0.23.2 https://github.com/NousResearch/hermes-agent' \
+        '          Run setup again after pointing HERMES_CHECKOUT at another version (one venv).' \
         '          HERMES_DEV_PYTHON (default: 3.14). HERMES_SKIP_TAG_CHECK=1 allows other tags.' \
         '          Live modes: COPILOT_SDK_DEV_TOKEN (else `gh auth token`) is handed to a throwaway' \
         '          home as COPILOT_GITHUB_TOKEN with copilot_sdk.allow_headless_token: true.'
@@ -91,12 +92,12 @@ case "$mode" in
         [[ ${COPILOT_SDK_LIVE:-} == 1 ]] || die 'Set COPILOT_SDK_LIVE=1 to allow live test charges'
         ;;
 esac
-[[ -n "$pinned" ]] || die 'Set HERMES_CHECKOUT to a hermes-agent source checkout at tag v0.23.2 (see scripts/dev-harness.sh --help)'
+[[ -n "$pinned" ]] || die 'Set HERMES_CHECKOUT to a hermes-agent source checkout at tag v0.23.2 or v1.0.x (see scripts/dev-harness.sh --help)'
 pinned=$(cd -- "$pinned" && pwd -P) || die "HERMES_CHECKOUT not found: $pinned"
 [[ -f "$pinned/hermes_cli/main.py" && -f "$pinned/uv.lock" ]] || die 'HERMES_CHECKOUT is not a Hermes source checkout with uv.lock'
 if [[ ${HERMES_SKIP_TAG_CHECK:-} != 1 ]]; then
-    [[ $(git -C "$pinned" describe --tags --exact-match HEAD 2>/dev/null) == v0.23.2 ]] \
-        || die 'HERMES_CHECKOUT must be at tag v0.23.2 (or set HERMES_SKIP_TAG_CHECK=1)'
+    git -C "$pinned" tag --points-at HEAD 2>/dev/null | grep -qxE 'v0\.23\.2|v1\.0\.[0-9]+' \
+        || die 'HERMES_CHECKOUT must be at tag v0.23.2 or v1.0.x (or set HERMES_SKIP_TAG_CHECK=1)'
 fi
 cd -- "$repo"
 for path in "$dev" "$venv" "$dev/home" "$dev/tmp" "$dev/uv-cache" "$dev/plugins" "$dev/test-home"; do
