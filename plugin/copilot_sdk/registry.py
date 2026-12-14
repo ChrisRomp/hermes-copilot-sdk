@@ -51,7 +51,10 @@ class _Origins(tuple):
 
 
 def interrupted(ticket):
-    from tools.interrupt import is_thread_interrupted
+    try:  # Hermes v1.0.x
+        from tools.context import is_thread_interrupted
+    except ImportError:  # Hermes v0.23.2
+        from tools.interrupt import is_thread_interrupted
 
     return ticket is not None and (ticket.cancelled.is_set() or is_thread_interrupted(ticket.owner_tid))
 
