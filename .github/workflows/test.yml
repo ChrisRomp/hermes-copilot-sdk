@@ -10,31 +10,34 @@ permissions:
   contents: read
 
 env:
-  HERMES_REF: v0.23.2
-  # Full commit of tag v0.23.2; checking out by SHA keeps CI immune to tag moves.
-  HERMES_SHA: ae2a81ccc00e9b7c06301523e5bb09608397149c
   COPILOT_SDK_VERSION: 2.0.9
 
 jobs:
   offline:
-    name: Offline suite (Hermes v0.23.2, Python ${{ matrix.python }})
+    name: Offline suite (Hermes ${{ matrix.hermes.ref }}, Python ${{ matrix.python }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.14"]  # Hermes v0.23.2 supports only Python 3.14
+        python: ["3.14"]  # The only Python Hermes v0.23.2 supports (v1.0.x: 3.11-3.14)
+        # Checked out by full commit of each tag, so CI is immune to tag moves.
+        hermes:
+          - ref: v0.23.2
+            sha: ae2a81ccc00e9b7c06301523e5bb09608397149c
+          - ref: v1.0.3
+            sha: 0d1146454c1f98757ec420f14ab480c29dc8367e
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: plugin-repo
           persist-credentials: false
 
-      - name: Check out Hermes ${{ env.HERMES_REF }}
+      - name: Check out Hermes ${{ matrix.hermes.ref }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
-          ref: ${{ env.HERMES_SHA }}
+          ref: ${{ matrix.hermes.sha }}
           path: hermes-agent
           persist-credentials: false
 
